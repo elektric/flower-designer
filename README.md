@@ -2,6 +2,14 @@
 
 FloraCAD is an interactive, browser-based parametric CAD studio for designing **3D-printable flower heads**. Built with React, TypeScript, and Three.js, it lets you sculpt layered floral geometry in real time while automatically tracking FDM printability constraints—such as overhang angles, minimum wall thickness, and bed contact area—and exporting ready-to-slice **Binary STL** files.
 
+![FloraCAD Studio — Lotus Bloom Preset](docs/screenshots/lotus-bloom.png)
+
+## Screenshots
+
+| Geometric Dahlia Preset (PLA Shaded) | Overhang Inspection Heatmap |
+| --- | --- |
+| ![Geometric Dahlia Preset](docs/screenshots/geometric-dahlia.png) | ![Overhang Inspection Mode](docs/screenshots/overhang-inspection.png) |
+
 ## Features
 
 - **Parametric Floral Geometry**
