@@ -55,10 +55,13 @@ test('Default flower, stem, and vase render into bouquet placements for 1..6 flo
   const { generateFlower, getFlowerSocketMetrics } = require(
     path.join(outDir, 'geometry/flowerGenerator.js')
   );
-  const { generateStem } = require(path.join(outDir, 'geometry/stemGenerator.js'));
+  const { generateStem, getStemCollisionSamples } = require(
+    path.join(outDir, 'geometry/stemGenerator.js')
+  );
   const { generateVase } = require(path.join(outDir, 'geometry/vaseGenerator.js'));
   const { generateConnectorPin } = require(path.join(outDir, 'geometry/pinGenerator.js'));
   const {
+    analyzeAndComputeBouquetPlacements,
     computeBouquetPlacements,
     composeAssembledBouquetGeometry,
     composePrintPlateGeometry,
@@ -90,14 +93,94 @@ test('Default flower, stem, and vase render into bouquet placements for 1..6 flo
   // Stem has female socket (no protruding male peg above stem length)
   assert.ok(stem.geometry.boundingBox.max.z <= STEM_PRESETS[0].params.length + 0.05);
 
+  const stemSamples = getStemCollisionSamples(STEM_PRESETS[0].params);
+
+  // Default 1 and 3 flowers fit cleanly without clipping in the default vase
+  for (const count of [1, 3]) {
+    const res = analyzeAndComputeBouquetPlacements(
+      { flowerCount: count, spread: 0.65, heightVariation: 0.5 },
+      {
+        vaseHeightMm: vase.heightMm,
+        neckInnerRadiusMm: vase.neckInnerRadiusMm,
+        innerProfileR: vase.innerProfileR,
+        stemLengthMm: stem.uprightLengthMm,
+        stemRadiusMm: STEM_PRESETS[0].params.stemDiameter * 0.5,
+        stemCurveAmount: STEM_PRESETS[0].params.curveAmount,
+        stemSamples,
+        flowerRadiusMm: Math.max(flower.report.widthMm, flower.report.depthMm) * 0.5,
+        flowerHeightMm: flower.report.heightMm,
+      }
+    );
+    assert.equal(res.hasClipping, false, `Expected no clipping for ${count} flowers: ${res.warnings.join('; ')}`);
+  }
+
+  // Tiny vase with 6 leafy stems triggers a clear warning
+  const tinyVase = generateVase({
+    ...VASE_PRESETS[0].params,
+    baseDiameter: 24,
+    bellyDiameter: 26,
+    neckDiameter: 18,
+    rimFlare: 0,
+  });
+  const tightRes = analyzeAndComputeBouquetPlacements(
+    { flowerCount: 6, spread: 0.65, heightVariation: 0.5 },
+    {
+      vaseHeightMm: tinyVase.heightMm,
+      neckInnerRadiusMm: tinyVase.neckInnerRadiusMm,
+      innerProfileR: tinyVase.innerProfileR,
+      stemLengthMm: stem.uprightLengthMm,
+      stemRadiusMm: STEM_PRESETS[0].params.stemDiameter * 0.5,
+      stemCurveAmount: STEM_PRESETS[0].params.curveAmount,
+      stemSamples,
+      flowerRadiusMm: Math.max(flower.report.widthMm, flower.report.depthMm) * 0.5,
+      flowerHeightMm: flower.report.heightMm,
+    }
+  );
+  assert.equal(tightRes.hasClipping, true);
+  assert.ok(tightRes.warnings.length > 0);
+  tinyVase.geometry.dispose();
+
   for (const count of [1, 3, 6]) {
     const placements = computeBouquetPlacements(
       { flowerCount: count, spread: 0.65, heightVariation: 0.5 },
-      vase.heightMm,
-      vase.neckInnerRadiusMm,
-      stem.uprightLengthMm
+      {
+        vaseHeightMm: vase.heightMm,
+        neckInnerRadiusMm: vase.neckInnerRadiusMm,
+        innerProfileR: vase.innerProfileR,
+        stemLengthMm: stem.uprightLengthMm,
+        stemRadiusMm: STEM_PRESETS[0].params.stemDiameter * 0.5,
+        stemCurveAmount: STEM_PRESETS[0].params.curveAmount,
+        flowerRadiusMm: Math.max(flower.report.widthMm, flower.report.depthMm) * 0.5,
+        flowerHeightMm: flower.report.heightMm,
+      }
     );
     assert.equal(placements.length, count);
+
+    // Verify all flower bases clear the vase rim and stem bases stay inside vase inner radius
+    const { Vector3 } = require('three');
+    for (const p of placements) {
+      const stemBase = new Vector3(0, 0, 0).applyMatrix4(p.stemMatrix);
+      const stemTop = new Vector3(0, 0, stem.uprightLengthMm).applyMatrix4(p.stemMatrix);
+      assert.ok(stemTop.z >= vase.heightMm + 3, `Flower base ${stemTop.z} should clear vase rim ${vase.heightMm}`);
+      // Verify at least 60% of the stem is inside the vase
+      const verticalSpan = Math.max(1, stemTop.z - stemBase.z);
+      const insideFraction = (vase.heightMm - stemBase.z) / verticalSpan;
+      assert.ok(
+        insideFraction >= 0.59,
+        `Expected >=60% of stem inside vase, got ${(insideFraction * 100).toFixed(1)}%`
+      );
+      if (stemBase.z < vase.heightMm) {
+        const rBase = Math.hypot(stemBase.x, stemBase.y);
+        const idxAtZ = Math.min(
+          vase.innerProfileR.length - 1,
+          Math.max(0, Math.round((stemBase.z / vase.heightMm) * (vase.innerProfileR.length - 1)))
+        );
+        assert.ok(
+          rBase <= vase.innerProfileR[idxAtZ],
+          `Stem base radius ${rBase} should stay inside vase ${vase.innerProfileR[idxAtZ]}`
+        );
+      }
+    }
 
     const assembled = composeAssembledBouquetGeometry(
       flower.geometry,

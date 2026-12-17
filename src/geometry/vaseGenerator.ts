@@ -15,6 +15,7 @@ export interface GeneratedVase {
   report: PrintabilityReport;
   neckInnerRadiusMm: number;
   heightMm: number;
+  innerProfileR: number[]; // minimum inner radius at each zStep from 0..heightMm
 }
 
 interface VoronoiSeed {
@@ -392,11 +393,22 @@ export function generateVase(params: VaseParams): GeneratedVase {
     remeshAndSmoothBuilder(builder, params.smoothPasses);
   }
 
-  // Find minimum neck inner radius for bouquet fitting
+  // Find minimum neck inner radius & per-height inner profile for bouquet fitting
   let minNeckR = Infinity;
   for (let i = Math.floor(zSteps * 0.65); i <= zSteps; i++) {
     const r = baseProfileR[i] - wallThickness;
     if (r < minNeckR) minNeckR = r;
+  }
+
+  const innerProfileR: number[] = [];
+  for (let i = 0; i <= zSteps; i++) {
+    let minRAtZ = Infinity;
+    for (let s = 0; s < radialSegs; s++) {
+      const [ix, iy] = innerRings[i][s];
+      const r = Math.hypot(ix, iy);
+      if (r < minRAtZ) minRAtZ = r;
+    }
+    innerProfileR.push(Math.max(4, minRAtZ));
   }
 
   const { geometry, report } = buildAnalyzedGeometry(builder, {
@@ -412,5 +424,6 @@ export function generateVase(params: VaseParams): GeneratedVase {
     report,
     neckInnerRadiusMm: Math.max(8, minNeckR),
     heightMm: height,
+    innerProfileR,
   };
 }

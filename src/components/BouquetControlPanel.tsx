@@ -1,11 +1,12 @@
 import React from 'react';
-import { Download, Flower2, Sprout, Cylinder, Layers, Package, Puzzle } from 'lucide-react';
+import { AlertTriangle, Download, Flower2, Sprout, Cylinder, Layers, Package, Puzzle } from 'lucide-react';
 import { BouquetParams, CombinedExportMode } from '../types/studio';
 
 interface BouquetControlPanelProps {
   bouquet: BouquetParams;
   exportMode: CombinedExportMode;
   snapFitEnabled: boolean;
+  warnings: string[];
   onChangeBouquet: <K extends keyof BouquetParams>(key: K, value: BouquetParams[K]) => void;
   onChangeExportMode: (mode: CombinedExportMode) => void;
   onExportPart: (part: 'flower' | 'stem' | 'vase' | 'pin') => void;
@@ -16,6 +17,7 @@ export const BouquetControlPanel: React.FC<BouquetControlPanelProps> = ({
   bouquet,
   exportMode,
   snapFitEnabled,
+  warnings,
   onChangeBouquet,
   onChangeExportMode,
   onExportPart,
@@ -86,6 +88,17 @@ export const BouquetControlPanel: React.FC<BouquetControlPanelProps> = ({
                 className="param-slider"
               />
             </div>
+
+            {warnings.length > 0 && (
+              <div className="hud-warnings" style={{ marginTop: 10 }}>
+                {warnings.map((w, idx) => (
+                  <div key={idx} className="hud-warning-item">
+                    <AlertTriangle size={13} />
+                    <span>{w}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 

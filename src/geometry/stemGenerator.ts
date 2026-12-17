@@ -321,6 +321,70 @@ function appendThorn(
   }
 }
 
+export interface StemCollisionPoint {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+}
+
+/**
+ * Returns local upright collision spheres along the stem shaft and leaves.
+ */
+export function getStemCollisionSamples(params: StemParams): StemCollisionPoint[] {
+  const length = clamp(params.length, 50, 240);
+  const stemR = Math.max(params.nozzleDiameter * 2, params.stemDiameter * 0.5);
+  const pts: StemCollisionPoint[] = [];
+
+  // Shaft samples
+  const shaftSteps = 8;
+  for (let i = 0; i <= shaftSteps; i++) {
+    const t = i / shaftSteps;
+    const curveT = clamp((t - 0.05) / 0.9, 0, 1);
+    const sCurve = Math.sin(curveT * Math.PI);
+    const x = params.curveAmount * length * 0.14 * sCurve * sCurve;
+    pts.push({ x, y: 0, z: t * length, r: stemR });
+  }
+
+  // Leaf samples (base, mid, tip)
+  const leafCount = Math.round(clamp(params.leafCount, 0, 8));
+  const safeMax = params.supportFreeLock ? Math.max(15, params.maxOverhangDeg - 1.5) : 80;
+  const leafAngleRad = clamp(params.leafAngleDeg, 12, safeMax) * DEG2RAD;
+
+  for (let l = 0; l < leafCount; l++) {
+    const frac = (l + 0.6) / (leafCount + 0.4);
+    const t = lerp(0.24, 0.72, frac);
+    const curveT = clamp((t - 0.05) / 0.9, 0, 1);
+    const sCurve = Math.sin(curveT * Math.PI);
+    const cx = params.curveAmount * length * 0.14 * sCurve * sCurve;
+    const cz = t * length;
+
+    let az = 0;
+    if (params.leafArrangement === 'opposite') {
+      az = (l % 2) * Math.PI + Math.floor(l / 2) * 0.6;
+    } else if (params.leafArrangement === 'spiral') {
+      az = l * GOLDEN_ANGLE_RAD;
+    } else {
+      az = l * Math.PI + l * 0.35;
+    }
+
+    const lLen = params.leafLength * lerp(1.05, 0.78, frac);
+    const lWidth = params.leafWidth * lerp(1.05, 0.8, frac);
+    for (const u of [0.45, 0.85]) {
+      const distR = lLen * u * Math.sin(leafAngleRad);
+      const dz = lLen * u * Math.cos(leafAngleRad);
+      pts.push({
+        x: cx + (stemR + distR) * Math.cos(az),
+        y: (stemR + distR) * Math.sin(az),
+        z: cz + dz,
+        r: Math.max(1.5, lWidth * 0.32),
+      });
+    }
+  }
+
+  return pts;
+}
+
 export function generateStem(
   params: StemParams,
   flowerParams?: FlowerParams,

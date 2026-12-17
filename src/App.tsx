@@ -25,13 +25,13 @@ import { FILAMENT_SWATCHES, FLOWER_PRESETS } from './presets/flowerPresets';
 import { STEM_PRESETS } from './presets/stemPresets';
 import { VASE_PRESETS } from './presets/vasePresets';
 import { generateFlower } from './geometry/flowerGenerator';
-import { generateStem } from './geometry/stemGenerator';
+import { generateStem, getStemCollisionSamples } from './geometry/stemGenerator';
 import { generateVase } from './geometry/vaseGenerator';
 import { generateConnectorPin } from './geometry/pinGenerator';
 import {
+  analyzeAndComputeBouquetPlacements,
   composeAssembledBouquetGeometry,
   composePrintPlateGeometry,
-  computeBouquetPlacements,
 } from './geometry/bouquetComposer';
 import { downloadSTL } from './geometry/stlExporter';
 import { CameraPreset, FlowerViewport, ViewMode } from './components/FlowerViewport';
@@ -104,21 +104,36 @@ export const App: React.FC = () => {
     [flowerParams, stemParams.snapToleranceMm, stemParams.nozzleDiameter, stemParams.resolution]
   );
 
-  const bouquetPlacements = useMemo(
+  const stemCollisionSamples = useMemo(() => getStemCollisionSamples(stemParams), [stemParams]);
+
+  const bouquetLayout = useMemo(
     () =>
-      computeBouquetPlacements(
-        bouquetParams,
-        generatedVase.heightMm,
-        generatedVase.neckInnerRadiusMm,
-        uprightStemForBouquet.uprightLengthMm
-      ),
+      analyzeAndComputeBouquetPlacements(bouquetParams, {
+        vaseHeightMm: generatedVase.heightMm,
+        neckInnerRadiusMm: generatedVase.neckInnerRadiusMm,
+        innerProfileR: generatedVase.innerProfileR,
+        stemLengthMm: uprightStemForBouquet.uprightLengthMm,
+        stemRadiusMm: stemParams.stemDiameter * 0.5,
+        stemCurveAmount: stemParams.curveAmount,
+        stemSamples: stemCollisionSamples,
+        flowerRadiusMm: Math.max(generatedFlower.report.widthMm, generatedFlower.report.depthMm) * 0.5,
+        flowerHeightMm: generatedFlower.report.heightMm,
+      }),
     [
       bouquetParams,
       generatedVase.heightMm,
       generatedVase.neckInnerRadiusMm,
+      generatedVase.innerProfileR,
       uprightStemForBouquet.uprightLengthMm,
+      stemParams.stemDiameter,
+      stemParams.curveAmount,
+      stemCollisionSamples,
+      generatedFlower.report.widthMm,
+      generatedFlower.report.depthMm,
+      generatedFlower.report.heightMm,
     ]
   );
+  const bouquetPlacements = bouquetLayout.placements;
 
   // Dispose previous geometries on change
   const prevGeosRef = useRef<{
@@ -593,6 +608,7 @@ export const App: React.FC = () => {
               bouquet={bouquetParams}
               exportMode={combinedExportMode}
               snapFitEnabled={flowerParams.snapFit && stemParams.snapFit}
+              warnings={bouquetLayout.warnings}
               onChangeBouquet={handleBouquetChange}
               onChangeExportMode={setCombinedExportMode}
               onExportPart={handleExportPart}
