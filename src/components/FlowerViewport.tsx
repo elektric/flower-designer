@@ -1,6 +1,11 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  buildHeightRuler,
+  buildPlateWithMarkings,
+  disposeGroupResources,
+} from '../utils/viewportGuides';
 
 export type ViewMode = 'shaded' | 'overhang';
 export type CameraPreset = 'iso' | 'front' | 'top' | 'bottom';
@@ -14,6 +19,7 @@ interface FlowerViewportProps {
   showBuildPlate: boolean;
   cameraRequest: { preset: CameraPreset; seq: number } | null;
   designerKey?: string;
+  bedSizeMm?: number;
 }
 
 function fitCameraToGeometry(
@@ -23,29 +29,38 @@ function fitCameraToGeometry(
   preset: CameraPreset = 'iso'
 ) {
   geo.computeBoundingBox();
+  geo.computeBoundingSphere();
   const bbox = geo.boundingBox;
+  const sphere = geo.boundingSphere;
   // CAD geometry is Z-up; rotated -90° around X -> Y-up in Three.js
   const spanX = bbox ? bbox.max.x - bbox.min.x : 60;
   const spanY = bbox ? bbox.max.z - bbox.min.z : 40;
   const spanZ = bbox ? bbox.max.y - bbox.min.y : 60;
-  const maxSpan = Math.max(spanX, spanY, spanZ, 30);
-  const dist = Math.max(75, maxSpan * 1.65);
+  const radius = sphere ? sphere.radius : Math.max(spanX, spanY, spanZ) * 0.55;
+  const halfFovRad = (camera.fov * 0.5 * Math.PI) / 180;
+  const aspectFactor = Math.min(1, camera.aspect || 1);
+  const fitDist = (radius / (Math.sin(halfFovRad) * aspectFactor)) * 1.22;
+  const dist = Math.max(95, fitDist);
   const midY = bbox ? (bbox.min.z + bbox.max.z) * 0.5 : 18;
 
   if (preset === 'bottom') {
     controls.target.set(0, Math.min(8, midY * 0.35), 0);
-    camera.position.set(0, -dist * 0.9, dist * 0.28);
+    camera.position.set(0, -dist * 0.85, dist * 0.32);
   } else if (preset === 'front') {
     controls.target.set(0, midY, 0);
-    camera.position.set(0, midY + dist * 0.08, dist * 1.12);
+    camera.position.set(0, midY + dist * 0.08, dist);
   } else if (preset === 'top') {
     controls.target.set(0, midY, 0);
-    camera.position.set(0, midY + dist * 1.2, 0.01);
+    camera.position.set(0, midY + dist * 1.05, 0.01);
   } else {
     controls.target.set(0, midY, 0);
-    camera.position.set(dist * 0.68, midY + dist * 0.52, dist * 0.78);
+    camera.position.set(dist * 0.62, midY + dist * 0.45, dist * 0.72);
   }
+  camera.updateProjectionMatrix();
+  const prevDamp = controls.enableDamping;
+  controls.enableDamping = false;
   controls.update();
+  controls.enableDamping = prevDamp;
 }
 
 export const FlowerViewport: React.FC<FlowerViewportProps> = ({
@@ -57,6 +72,7 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
   showBuildPlate,
   cameraRequest,
   designerKey = 'default',
+  bedSizeMm = 220,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -65,6 +81,9 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
   const meshRef = useRef<THREE.Mesh | null>(null);
   const wireMeshRef = useRef<THREE.Mesh | null>(null);
   const buildPlateGroupRef = useRef<THREE.Group | null>(null);
+  const plateMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const shadowPlaneRef = useRef<THREE.Mesh | null>(null);
+  const rulerGroupRef = useRef<THREE.Group | null>(null);
   const shadedMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const overhangMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const autoRotateRef = useRef(autoRotate);
@@ -144,7 +163,7 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
     rimLight.position.set(0, 40, -110);
     scene.add(rimLight);
 
-    // 3D Printer Build Plate (220mm x 220mm)
+    // 3D Printer Build Plate with Width & Length Markings
     const plateGroup = new THREE.Group();
     const plateMat = new THREE.MeshStandardMaterial({
       color: '#1b1f26',
@@ -153,34 +172,25 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
       transparent: true,
       opacity: 1,
     });
-    const plateMesh = new THREE.Mesh(new THREE.BoxGeometry(220, 2, 220), plateMat);
-    plateMesh.position.y = -1.05;
-    plateMesh.receiveShadow = true;
-    plateGroup.add(plateMesh);
+    plateMatRef.current = plateMat;
 
-    const majorGrid = new THREE.GridHelper(220, 22, '#3a4250', '#252b35');
-    majorGrid.position.y = 0.02;
-    plateGroup.add(majorGrid);
-
-    // Subtle front-edge axis accent bar so user knows printer orientation
-    const frontEdgeGeo = new THREE.BoxGeometry(220, 0.4, 1.2);
-    const frontEdgeMat = new THREE.MeshBasicMaterial({ color: '#d97b66', transparent: true, opacity: 0.5 });
-    const frontEdge = new THREE.Mesh(frontEdgeGeo, frontEdgeMat);
-    frontEdge.position.set(0, 0.05, 110);
-    plateGroup.add(frontEdge);
-
-    // Soft shadow catcher on build plate surface
     const shadowPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(220, 220),
+      new THREE.PlaneGeometry(bedSizeMm, bedSizeMm),
       new THREE.ShadowMaterial({ opacity: 0.34 })
     );
     shadowPlane.rotation.x = -Math.PI / 2;
     shadowPlane.position.y = 0.03;
     shadowPlane.receiveShadow = true;
-    plateGroup.add(shadowPlane);
+    shadowPlaneRef.current = shadowPlane;
 
+    buildPlateWithMarkings(plateGroup, bedSizeMm, plateMat, shadowPlane);
     scene.add(plateGroup);
     buildPlateGroupRef.current = plateGroup;
+
+    // 3D Vertical Height Ruler
+    const rulerGroup = new THREE.Group();
+    scene.add(rulerGroup);
+    rulerGroupRef.current = rulerGroup;
 
     // Materials
     const shadedMat = new THREE.MeshStandardMaterial({
@@ -255,8 +265,8 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
       overhangMat.dispose();
       wireMat.dispose();
       plateMat.dispose();
-      frontEdgeGeo.dispose();
-      frontEdgeMat.dispose();
+      disposeGroupResources(plateGroup);
+      disposeGroupResources(rulerGroup);
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -265,13 +275,20 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Update geometry when parametric flower regenerates
+  // Update geometry and height ruler when parametric model regenerates
   useEffect(() => {
     if (meshRef.current) {
       meshRef.current.geometry = geometry;
     }
     if (wireMeshRef.current) {
       wireMeshRef.current.geometry = geometry;
+    }
+    if (rulerGroupRef.current) {
+      geometry.computeBoundingBox();
+      const b = geometry.boundingBox;
+      const objH = b ? b.max.z - b.min.z : 40;
+      const minX = b ? b.min.x : -30;
+      buildHeightRuler(rulerGroupRef.current, objH, minX - 16);
     }
   }, [geometry]);
 
@@ -296,12 +313,21 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
     }
   }, [showWireframe]);
 
-  // Update build plate visibility
+  // Update build plate visibility and bed size markings
   useEffect(() => {
-    if (buildPlateGroupRef.current) {
+    if (buildPlateGroupRef.current && plateMatRef.current && shadowPlaneRef.current) {
       buildPlateGroupRef.current.visible = showBuildPlate;
+      buildPlateWithMarkings(
+        buildPlateGroupRef.current,
+        bedSizeMm,
+        plateMatRef.current,
+        shadowPlaneRef.current
+      );
     }
-  }, [showBuildPlate]);
+    if (rulerGroupRef.current) {
+      rulerGroupRef.current.visible = showBuildPlate;
+    }
+  }, [showBuildPlate, bedSizeMm]);
 
   // Re-fit camera only when switching between designers (not when editing sliders)
   useEffect(() => {

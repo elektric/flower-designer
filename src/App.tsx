@@ -16,24 +16,38 @@ import {
   Sparkles,
   ArrowRight,
   ArrowLeft,
+  Share2,
+  History,
 } from 'lucide-react';
-import { FlowerParams } from './types/flower';
+import { APP_VERSION } from './data/changelog';
+import { ReleaseNotesModal } from './components/ReleaseNotesModal';
+import { FlowerParams, FlowerPreset } from './types/flower';
 import { StemParams } from './types/stem';
 import { VaseParams } from './types/vase';
-import { BouquetParams, CombinedExportMode, StudioView } from './types/studio';
+import {
+  BouquetParams,
+  BouquetSlotOverride,
+  BouquetViewMode,
+  CombinedExportMode,
+  PrinterBedSizeMm,
+  StudioView,
+} from './types/studio';
 import { FILAMENT_SWATCHES, FLOWER_PRESETS } from './presets/flowerPresets';
 import { STEM_PRESETS } from './presets/stemPresets';
 import { VASE_PRESETS } from './presets/vasePresets';
-import { generateFlower } from './geometry/flowerGenerator';
+import { generateFlower, GeneratedFlower } from './geometry/flowerGenerator';
 import { generateStem, getStemCollisionSamples } from './geometry/stemGenerator';
 import { generateVase } from './geometry/vaseGenerator';
 import { generateConnectorPin } from './geometry/pinGenerator';
 import {
   analyzeAndComputeBouquetPlacements,
   composeAssembledBouquetGeometry,
-  composePrintPlateGeometry,
+  composePrintPlateLayout,
+  mergeTransformedGeometries,
 } from './geometry/bouquetComposer';
 import { downloadSTL } from './geometry/stlExporter';
+import { download3MF, ThreeMfPart } from './geometry/threeMfExporter';
+import { buildShareUrl, loadStudioSession, saveStudioSession } from './utils/studioStorage';
 import { CameraPreset, FlowerViewport, ViewMode } from './components/FlowerViewport';
 import { ControlPanel } from './components/ControlPanel';
 import { StemControlPanel } from './components/StemControlPanel';
@@ -46,27 +60,54 @@ import { HomePage } from './components/HomePage';
 const FLOW_ORDER: StudioView[] = ['flower', 'stem', 'vase', 'bouquet'];
 
 export const App: React.FC = () => {
-  const [activeView, setActiveView] = useState<StudioView>('home');
+  const initialSession = useMemo(() => loadStudioSession(), []);
+
+  const [activeView, setActiveView] = useState<StudioView>(
+    initialSession?.fromShareLink ? 'bouquet' : 'home'
+  );
   const [guidedFlow, setGuidedFlow] = useState(false);
 
   // Flower state
-  const [activePresetId, setActivePresetId] = useState<string | null>(FLOWER_PRESETS[0].id);
-  const [flowerParams, setFlowerParams] = useState<FlowerParams>({ ...FLOWER_PRESETS[0].params });
+  const [activePresetId, setActivePresetId] = useState<string | null>(
+    initialSession?.flowerParams ? null : FLOWER_PRESETS[0].id
+  );
+  const [flowerParams, setFlowerParams] = useState<FlowerParams>(
+    () => ({ ...FLOWER_PRESETS[0].params, ...initialSession?.flowerParams })
+  );
+  const [customFlowers, setCustomFlowers] = useState<FlowerPreset[]>(
+    () => initialSession?.customFlowers ?? []
+  );
 
   // Stem state
-  const [activeStemPresetId, setActiveStemPresetId] = useState<string | null>(STEM_PRESETS[0].id);
-  const [stemParams, setStemParams] = useState<StemParams>({ ...STEM_PRESETS[0].params });
+  const [activeStemPresetId, setActiveStemPresetId] = useState<string | null>(
+    initialSession?.stemParams ? null : STEM_PRESETS[0].id
+  );
+  const [stemParams, setStemParams] = useState<StemParams>(
+    () => ({ ...STEM_PRESETS[0].params, ...initialSession?.stemParams })
+  );
 
   // Vase state
-  const [activeVasePresetId, setActiveVasePresetId] = useState<string | null>(VASE_PRESETS[0].id);
-  const [vaseParams, setVaseParams] = useState<VaseParams>({ ...VASE_PRESETS[0].params });
+  const [activeVasePresetId, setActiveVasePresetId] = useState<string | null>(
+    initialSession?.vaseParams ? null : VASE_PRESETS[0].id
+  );
+  const [vaseParams, setVaseParams] = useState<VaseParams>(
+    () => ({ ...VASE_PRESETS[0].params, ...initialSession?.vaseParams })
+  );
 
-  // Bouquet & export state
-  const [bouquetParams, setBouquetParams] = useState<BouquetParams>({
-    flowerCount: 3,
-    spread: 0.65,
-    heightVariation: 0.5,
-  });
+  // Bouquet, bed & export state
+  const [bouquetParams, setBouquetParams] = useState<BouquetParams>(
+    () =>
+      initialSession?.bouquetParams ?? {
+        flowerCount: 3,
+        spread: 0.65,
+        heightVariation: 0.5,
+        slotOverrides: [],
+      }
+  );
+  const [bedSizeMm, setBedSizeMm] = useState<PrinterBedSizeMm>(
+    initialSession?.bedSizeMm ?? 220
+  );
+  const [bouquetViewMode, setBouquetViewMode] = useState<BouquetViewMode>('assembled');
   const [combinedExportMode, setCombinedExportMode] = useState<CombinedExportMode>('print_plate');
 
   // Viewport state
@@ -78,9 +119,75 @@ export const App: React.FC = () => {
     null
   );
   const [exportToast, setExportToast] = useState<string | null>(null);
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
+
+  // Auto-save active session to localStorage
+  useEffect(() => {
+    saveStudioSession({
+      flowerParams,
+      stemParams,
+      vaseParams,
+      bouquetParams,
+      bedSizeMm,
+      customFlowers,
+    });
+  }, [flowerParams, stemParams, vaseParams, bouquetParams, bedSizeMm, customFlowers]);
 
   // Generated geometries
   const generatedFlower = useMemo(() => generateFlower(flowerParams), [flowerParams]);
+
+  // Generate override flower geometries for mixed bouquets
+  const overrideFlowerMap = useMemo(() => {
+    const map = new Map<string, GeneratedFlower>();
+    const overrides = bouquetParams.slotOverrides ?? [];
+    for (let i = 0; i < bouquetParams.flowerCount; i++) {
+      const ov = overrides[i];
+      if (!ov || ov.presetId === 'active' || map.has(ov.presetId)) continue;
+      const preset = [...FLOWER_PRESETS, ...customFlowers].find((p) => p.id === ov.presetId);
+      if (!preset) continue;
+      map.set(
+        ov.presetId,
+        generateFlower({
+          ...preset.params,
+          baseDiameter: flowerParams.baseDiameter,
+          snapFit: flowerParams.snapFit,
+          snapToleranceMm: flowerParams.snapToleranceMm,
+          resolution: flowerParams.resolution,
+          nozzleDiameter: flowerParams.nozzleDiameter,
+        })
+      );
+    }
+    return map;
+  }, [
+    bouquetParams.slotOverrides,
+    bouquetParams.flowerCount,
+    flowerParams.baseDiameter,
+    flowerParams.snapFit,
+    flowerParams.snapToleranceMm,
+    flowerParams.resolution,
+    flowerParams.nozzleDiameter,
+    customFlowers,
+  ]);
+
+  const slotFlowerGeometries = useMemo(() => {
+    const overrides = bouquetParams.slotOverrides ?? [];
+    return Array.from({ length: bouquetParams.flowerCount }, (_, i) => {
+      const ov = overrides[i];
+      if (ov && ov.presetId !== 'active') {
+        const hit = overrideFlowerMap.get(ov.presetId);
+        if (hit) return hit.geometry;
+      }
+      return generatedFlower.geometry;
+    });
+  }, [bouquetParams.slotOverrides, bouquetParams.flowerCount, overrideFlowerMap, generatedFlower]);
+
+  const slotFlowerColors = useMemo(() => {
+    const overrides = bouquetParams.slotOverrides ?? [];
+    return Array.from({ length: bouquetParams.flowerCount }, (_, i) => {
+      return overrides[i]?.filamentColor ?? flowerParams.filamentColor;
+    });
+  }, [bouquetParams.slotOverrides, bouquetParams.flowerCount, flowerParams.filamentColor]);
+
   const generatedStem = useMemo(
     () => generateStem(stemParams, flowerParams, false),
     [stemParams, flowerParams]
@@ -93,6 +200,13 @@ export const App: React.FC = () => {
     [stemParams, flowerParams, generatedStem]
   );
   const generatedVase = useMemo(() => generateVase(vaseParams), [vaseParams]);
+  const bouquetPreviewVase = useMemo(
+    () =>
+      vaseParams.spiralVaseMode
+        ? generateVase({ ...vaseParams, spiralVaseMode: false })
+        : generatedVase,
+    [vaseParams, generatedVase]
+  );
   const generatedPin = useMemo(
     () =>
       generateConnectorPin(
@@ -106,6 +220,14 @@ export const App: React.FC = () => {
 
   const stemCollisionSamples = useMemo(() => getStemCollisionSamples(stemParams), [stemParams]);
 
+  const maxSlotFlowerRadius = useMemo(() => {
+    let maxR = Math.max(generatedFlower.report.widthMm, generatedFlower.report.depthMm) * 0.5;
+    for (const g of overrideFlowerMap.values()) {
+      maxR = Math.max(maxR, Math.max(g.report.widthMm, g.report.depthMm) * 0.5);
+    }
+    return maxR;
+  }, [generatedFlower.report, overrideFlowerMap]);
+
   const bouquetLayout = useMemo(
     () =>
       analyzeAndComputeBouquetPlacements(bouquetParams, {
@@ -116,7 +238,7 @@ export const App: React.FC = () => {
         stemRadiusMm: stemParams.stemDiameter * 0.5,
         stemCurveAmount: stemParams.curveAmount,
         stemSamples: stemCollisionSamples,
-        flowerRadiusMm: Math.max(generatedFlower.report.widthMm, generatedFlower.report.depthMm) * 0.5,
+        flowerRadiusMm: maxSlotFlowerRadius,
         flowerHeightMm: generatedFlower.report.heightMm,
       }),
     [
@@ -128,12 +250,38 @@ export const App: React.FC = () => {
       stemParams.stemDiameter,
       stemParams.curveAmount,
       stemCollisionSamples,
-      generatedFlower.report.widthMm,
-      generatedFlower.report.depthMm,
+      maxSlotFlowerRadius,
       generatedFlower.report.heightMm,
     ]
   );
   const bouquetPlacements = bouquetLayout.placements;
+
+  const printPlateLayout = useMemo(
+    () =>
+      composePrintPlateLayout({
+        flowerGeometries: slotFlowerGeometries,
+        flowerColors: slotFlowerColors,
+        stemGeo: generatedStem.geometry,
+        stemColor: stemParams.filamentColor,
+        vaseGeo: generatedVase.geometry,
+        vaseColor: vaseParams.filamentColor,
+        count: bouquetParams.flowerCount,
+        pinGeo: flowerParams.snapFit && stemParams.snapFit ? generatedPin.geometry : undefined,
+        pinColor: stemParams.filamentColor,
+      }),
+    [
+      slotFlowerGeometries,
+      slotFlowerColors,
+      generatedStem.geometry,
+      stemParams.filamentColor,
+      generatedVase.geometry,
+      vaseParams.filamentColor,
+      bouquetParams.flowerCount,
+      flowerParams.snapFit,
+      stemParams.snapFit,
+      generatedPin.geometry,
+    ]
+  );
 
   // Dispose previous geometries on change
   const prevGeosRef = useRef<{
@@ -141,7 +289,9 @@ export const App: React.FC = () => {
     stem?: ReturnType<typeof generateStem>['geometry'];
     uprightStem?: ReturnType<typeof generateStem>['geometry'];
     vase?: ReturnType<typeof generateVase>['geometry'];
+    previewVase?: ReturnType<typeof generateVase>['geometry'];
     pin?: ReturnType<typeof generateConnectorPin>['geometry'];
+    overrides?: ReturnType<typeof generateFlower>['geometry'][];
   }>({});
 
   useEffect(() => {
@@ -156,21 +306,39 @@ export const App: React.FC = () => {
       prev.uprightStem.dispose();
     }
     if (prev.vase && prev.vase !== generatedVase.geometry) prev.vase.dispose();
+    if (
+      prev.previewVase &&
+      prev.previewVase !== bouquetPreviewVase.geometry &&
+      prev.previewVase !== generatedVase.geometry
+    ) {
+      prev.previewVase.dispose();
+    }
     if (prev.pin && prev.pin !== generatedPin.geometry) prev.pin.dispose();
+
+    const currentOverrides = Array.from(overrideFlowerMap.values()).map((f) => f.geometry);
+    if (prev.overrides) {
+      for (const oldGeo of prev.overrides) {
+        if (!currentOverrides.includes(oldGeo)) oldGeo.dispose();
+      }
+    }
 
     prevGeosRef.current = {
       flower: generatedFlower.geometry,
       stem: generatedStem.geometry,
       uprightStem: uprightStemForBouquet.geometry,
       vase: generatedVase.geometry,
+      previewVase: bouquetPreviewVase.geometry,
       pin: generatedPin.geometry,
+      overrides: currentOverrides,
     };
   }, [
     generatedFlower.geometry,
     generatedStem.geometry,
     uprightStemForBouquet.geometry,
     generatedVase.geometry,
+    bouquetPreviewVase.geometry,
     generatedPin.geometry,
+    overrideFlowerMap,
   ]);
 
   useEffect(() => {
@@ -181,7 +349,11 @@ export const App: React.FC = () => {
         prevGeosRef.current.uprightStem?.dispose();
       }
       prevGeosRef.current.vase?.dispose();
+      if (prevGeosRef.current.previewVase !== prevGeosRef.current.vase) {
+        prevGeosRef.current.previewVase?.dispose();
+      }
       prevGeosRef.current.pin?.dispose();
+      prevGeosRef.current.overrides?.forEach((g) => g.dispose());
     };
   }, []);
 
@@ -190,6 +362,24 @@ export const App: React.FC = () => {
     window.setTimeout(() => setExportToast(null), 4200);
   }, []);
 
+  const handleCopyShareLink = useCallback(async () => {
+    const url = buildShareUrl({
+      flowerParams,
+      stemParams,
+      vaseParams,
+      bouquetParams,
+      bedSizeMm,
+      customFlowers,
+    });
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('Copied shareable design link to clipboard!');
+    } catch {
+      window.history.replaceState(null, '', url);
+      showToast('Updated URL with your current design!');
+    }
+  }, [flowerParams, stemParams, vaseParams, bouquetParams, bedSizeMm, showToast]);
+
   // Flower handlers
   const handleFlowerChange = useCallback(
     <K extends keyof FlowerParams>(key: K, value: FlowerParams[K]) => {
@@ -197,18 +387,6 @@ export const App: React.FC = () => {
         const next = { ...prev, [key]: value };
         if (key === 'outerOpenAngle' && typeof value === 'number' && next.innerOpenAngle > value) {
           next.innerOpenAngle = value;
-        }
-        // Keep open angles within maxOverhangDeg when supportFreeLock is active
-        if (key === 'maxOverhangDeg' && typeof value === 'number' && next.supportFreeLock) {
-          const clampedMax = Math.max(15, value);
-          if (next.outerOpenAngle > clampedMax) next.outerOpenAngle = clampedMax;
-          if (next.innerOpenAngle > clampedMax) next.innerOpenAngle = clampedMax;
-        }
-        if (key === 'supportFreeLock' && value === true) {
-          const clampedMax = Math.max(15, next.maxOverhangDeg);
-          if (next.outerOpenAngle > clampedMax) next.outerOpenAngle = clampedMax;
-          if (next.innerOpenAngle > clampedMax) next.innerOpenAngle = clampedMax;
-          if (next.curlAmount > 0.35) next.curlAmount = 0.35;
         }
         return next;
       });
@@ -223,11 +401,41 @@ export const App: React.FC = () => {
     []
   );
 
-  const handleSelectFlowerPreset = useCallback((presetId: string) => {
-    const found = FLOWER_PRESETS.find((p) => p.id === presetId);
-    if (!found) return;
-    setFlowerParams({ ...found.params });
-    setActivePresetId(found.id);
+  const handleSelectFlowerPreset = useCallback(
+    (presetId: string) => {
+      const found = [...FLOWER_PRESETS, ...customFlowers].find((p) => p.id === presetId);
+      if (!found) return;
+      setFlowerParams({ ...found.params });
+      setActivePresetId(found.id);
+    },
+    [customFlowers]
+  );
+
+  const handleSaveCustomFlower = useCallback(
+    (name: string) => {
+      const id = `custom-${Date.now()}`;
+      const newPreset: FlowerPreset = {
+        id,
+        name,
+        tagline: 'Saved custom flower design',
+        params: { ...flowerParams },
+      };
+      setCustomFlowers((prev) => [...prev, newPreset]);
+      setActivePresetId(id);
+      showToast(`Saved "${name}" to Flower Library`);
+    },
+    [flowerParams, showToast]
+  );
+
+  const handleDeleteCustomFlower = useCallback((presetId: string) => {
+    setCustomFlowers((prev) => prev.filter((p) => p.id !== presetId));
+    setActivePresetId((prev) => (prev === presetId ? null : prev));
+    setBouquetParams((prev) => ({
+      ...prev,
+      slotOverrides: (prev.slotOverrides ?? []).map((ov) =>
+        ov?.presetId === presetId ? null : ov
+      ),
+    }));
   }, []);
 
   // Stem handlers
@@ -275,9 +483,21 @@ export const App: React.FC = () => {
     []
   );
 
+  const handleUpdateSlotOverride = useCallback(
+    (slotIndex: number, override: BouquetSlotOverride | null) => {
+      setBouquetParams((prev) => {
+        const nextSlots = [...(prev.slotOverrides ?? [])];
+        nextSlots[slotIndex] = override;
+        return { ...prev, slotOverrides: nextSlots };
+      });
+    },
+    []
+  );
+
   const handleSelectView = useCallback((view: StudioView, startGuided = false) => {
     setActiveView(view);
     setGuidedFlow(startGuided);
+    setCameraRequest(null);
   }, []);
 
   const handleReset = useCallback(() => {
@@ -318,7 +538,6 @@ export const App: React.FC = () => {
           'alternating',
           'spiral',
         ]),
-        preventClipping: Math.random() > 0.4,
         layerTwistDeg: randInt(0, 35),
         innerScale: Number(rand(0.42, 0.72).toFixed(2)),
         layerSpacingZ: Number(rand(0.8, 2.2).toFixed(1)),
@@ -380,18 +599,13 @@ export const App: React.FC = () => {
   );
 
   const handleExportCombined = useCallback(() => {
-    const usePins = flowerParams.snapFit && stemParams.snapFit;
     const combinedGeo =
       combinedExportMode === 'print_plate'
-        ? composePrintPlateGeometry(
-            generatedFlower.geometry,
-            generatedStem.geometry,
-            generatedVase.geometry,
-            bouquetParams.flowerCount,
-            usePins ? generatedPin.geometry : undefined
+        ? mergeTransformedGeometries(
+            printPlateLayout.parts.map((p) => ({ geometry: p.geometry, matrix: p.matrix }))
           )
         : composeAssembledBouquetGeometry(
-            generatedFlower.geometry,
+            slotFlowerGeometries,
             uprightStemForBouquet.geometry,
             generatedVase.geometry,
             bouquetPlacements
@@ -406,15 +620,64 @@ export const App: React.FC = () => {
     showToast(`Exported ${filename} (${(bytes / 1024).toFixed(0)} KB · Z-up mm)`);
   }, [
     combinedExportMode,
-    flowerParams.snapFit,
-    stemParams.snapFit,
-    generatedFlower.geometry,
-    generatedStem.geometry,
+    printPlateLayout,
+    slotFlowerGeometries,
     uprightStemForBouquet.geometry,
     generatedVase.geometry,
-    generatedPin.geometry,
     bouquetParams.flowerCount,
     bouquetPlacements,
+    showToast,
+  ]);
+
+  const handleExport3MF = useCallback(() => {
+    let parts: ThreeMfPart[];
+    if (combinedExportMode === 'print_plate') {
+      parts = printPlateLayout.parts.map((p) => ({
+        name: p.name,
+        geometry: p.geometry,
+        matrix: p.matrix,
+        colorHex: p.colorHex,
+      }));
+    } else {
+      parts = [
+        {
+          name: 'Vase',
+          geometry: generatedVase.geometry,
+          colorHex: vaseParams.filamentColor,
+        },
+      ];
+      bouquetPlacements.forEach((p, idx) => {
+        parts.push({
+          name: `Stem_${idx + 1}`,
+          geometry: uprightStemForBouquet.geometry,
+          matrix: p.stemMatrix,
+          colorHex: stemParams.filamentColor,
+        });
+        parts.push({
+          name: `Flower_${idx + 1}`,
+          geometry: slotFlowerGeometries[idx] ?? slotFlowerGeometries[0],
+          matrix: p.flowerMatrix,
+          colorHex: slotFlowerColors[idx] ?? slotFlowerColors[0],
+        });
+      });
+    }
+    const filename =
+      combinedExportMode === 'print_plate'
+        ? `floracad-print-plate-${bouquetParams.flowerCount}x.3mf`
+        : `floracad-bouquet-${bouquetParams.flowerCount}x.3mf`;
+    const bytes = download3MF(parts, filename);
+    showToast(`Exported ${filename} (${(bytes / 1024).toFixed(0)} KB · Multi-Part .3MF)`);
+  }, [
+    combinedExportMode,
+    printPlateLayout,
+    generatedVase.geometry,
+    vaseParams.filamentColor,
+    bouquetPlacements,
+    uprightStemForBouquet.geometry,
+    stemParams.filamentColor,
+    slotFlowerGeometries,
+    slotFlowerColors,
+    bouquetParams.flowerCount,
     showToast,
   ]);
 
@@ -518,6 +781,24 @@ export const App: React.FC = () => {
         </nav>
 
         <div className="top-actions">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => setReleaseNotesOpen(true)}
+            title="View version history & release notes"
+          >
+            <History size={14} />
+            <span>{APP_VERSION}</span>
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={handleCopyShareLink}
+            title="Copy shareable link with your current Flower, Stem, Vase & Bouquet design"
+          >
+            <Share2 size={14} />
+            <span>Share</span>
+          </button>
           {guidedFlow && prevView && (
             <button
               type="button"
@@ -582,8 +863,11 @@ export const App: React.FC = () => {
             <ControlPanel
               params={flowerParams}
               activePresetId={activePresetId}
+              customFlowers={customFlowers}
               onChange={handleFlowerChange}
               onSelectPreset={handleSelectFlowerPreset}
+              onSaveCustomFlower={handleSaveCustomFlower}
+              onDeleteCustomFlower={handleDeleteCustomFlower}
             />
           )}
           {activeView === 'stem' && (
@@ -606,28 +890,43 @@ export const App: React.FC = () => {
           {activeView === 'bouquet' && (
             <BouquetControlPanel
               bouquet={bouquetParams}
+              bouquetViewMode={bouquetViewMode}
               exportMode={combinedExportMode}
+              bedSizeMm={bedSizeMm}
+              plateWidthMm={printPlateLayout.totalWidthMm}
+              plateDepthMm={printPlateLayout.totalDepthMm}
               snapFitEnabled={flowerParams.snapFit && stemParams.snapFit}
+              activeFlowerColor={flowerParams.filamentColor}
+              customFlowers={customFlowers}
+              spiralVaseMode={vaseParams.spiralVaseMode}
               warnings={bouquetLayout.warnings}
               onChangeBouquet={handleBouquetChange}
+              onChangeBouquetViewMode={setBouquetViewMode}
               onChangeExportMode={setCombinedExportMode}
+              onChangeBedSize={setBedSizeMm}
+              onUpdateSlotOverride={handleUpdateSlotOverride}
               onExportPart={handleExportPart}
               onExportCombined={handleExportCombined}
+              onExport3MF={handleExport3MF}
             />
           )}
 
           <section className="viewport-area">
             {activeView === 'bouquet' ? (
               <BouquetViewport
-                flowerGeometry={generatedFlower.geometry}
+                flowerGeometries={slotFlowerGeometries}
+                flowerColors={slotFlowerColors}
                 uprightStemGeometry={uprightStemForBouquet.geometry}
-                vaseGeometry={generatedVase.geometry}
-                flowerColor={flowerParams.filamentColor}
+                vaseGeometry={bouquetPreviewVase.geometry}
                 stemColor={stemParams.filamentColor}
                 vaseColor={vaseParams.filamentColor}
                 placements={bouquetPlacements}
+                bouquetViewMode={bouquetViewMode}
+                printPlateParts={printPlateLayout.parts}
                 showBuildPlate={showBuildPlate}
+                bedSizeMm={bedSizeMm}
                 autoRotate={autoRotate}
+                cameraRequest={cameraRequest}
               />
             ) : (
               <>
@@ -640,6 +939,7 @@ export const App: React.FC = () => {
                   showBuildPlate={showBuildPlate}
                   cameraRequest={cameraRequest}
                   designerKey={activeView}
+                  bedSizeMm={bedSizeMm}
                 />
                 <PrintabilityHUD
                   report={activeSingleReport}
@@ -699,7 +999,7 @@ export const App: React.FC = () => {
                   type="button"
                   className={`tool-btn ${showBuildPlate ? 'active' : ''}`}
                   onClick={() => setShowBuildPlate((v) => !v)}
-                  title="Toggle Build Plate"
+                  title={`Toggle ${bedSizeMm}mm Build Plate`}
                 >
                   <Box size={14} />
                 </button>
@@ -713,45 +1013,42 @@ export const App: React.FC = () => {
                 </button>
               </div>
 
-              {activeView !== 'bouquet' && (
-                <>
-                  <div className="toolbar-divider" />
-                  <div className="toolbar-group">
-                    <button
-                      type="button"
-                      className="tool-btn cam-btn"
-                      onClick={() => requestCamera('iso')}
-                    >
-                      Iso
-                    </button>
-                    <button
-                      type="button"
-                      className="tool-btn cam-btn"
-                      onClick={() => requestCamera('front')}
-                    >
-                      Side
-                    </button>
-                    <button
-                      type="button"
-                      className="tool-btn cam-btn"
-                      onClick={() => requestCamera('top')}
-                    >
-                      Top
-                    </button>
-                    <button
-                      type="button"
-                      className="tool-btn cam-btn"
-                      onClick={() => requestCamera('bottom')}
-                    >
-                      Base
-                    </button>
-                  </div>
-                </>
-              )}
+              <div className="toolbar-divider" />
+              <div className="toolbar-group">
+                <button
+                  type="button"
+                  className="tool-btn cam-btn"
+                  onClick={() => requestCamera('iso')}
+                >
+                  Iso
+                </button>
+                <button
+                  type="button"
+                  className="tool-btn cam-btn"
+                  onClick={() => requestCamera('front')}
+                >
+                  Side
+                </button>
+                <button
+                  type="button"
+                  className="tool-btn cam-btn"
+                  onClick={() => requestCamera('top')}
+                >
+                  Top
+                </button>
+                <button
+                  type="button"
+                  className="tool-btn cam-btn"
+                  onClick={() => requestCamera('bottom')}
+                >
+                  Base
+                </button>
+              </div>
             </div>
           </section>
         </main>
       )}
+      <ReleaseNotesModal open={releaseNotesOpen} onClose={() => setReleaseNotesOpen(false)} />
     </div>
   );
 };

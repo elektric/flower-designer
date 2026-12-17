@@ -11,7 +11,7 @@ const outDir = path.join(rootDir, '.tmp-test-build');
 
 test.before(() => {
   execSync(
-    `npx tsc --ignoreConfig src/presets/flowerPresets.ts src/presets/stemPresets.ts src/presets/vasePresets.ts src/geometry/flowerGenerator.ts src/geometry/stemGenerator.ts src/geometry/vaseGenerator.ts src/geometry/pinGenerator.ts src/geometry/bouquetComposer.ts --outDir "${outDir}" --module commonjs --target es2022 --esModuleInterop --skipLibCheck`,
+    `npx tsc --ignoreConfig src/presets/flowerPresets.ts src/presets/stemPresets.ts src/presets/vasePresets.ts src/geometry/flowerGenerator.ts src/geometry/stemGenerator.ts src/geometry/vaseGenerator.ts src/geometry/pinGenerator.ts src/geometry/bouquetComposer.ts src/geometry/threeMfExporter.ts --outDir "${outDir}" --module commonjs --target es2022 --esModuleInterop --skipLibCheck`,
     { stdio: 'pipe' }
   );
   fs.writeFileSync(path.join(outDir, 'package.json'), '{"type":"commonjs"}');
@@ -45,7 +45,7 @@ test('Viewports make build plate transparent from below and do not reset camera 
   assert.match(flowerVp, /camera\.position\.y\s*<\s*-0\.5/);
   assert.match(bouquetVp, /camera\.position\.y\s*<\s*-0\.5/);
   assert.match(flowerVp, /useEffect\([\s\S]*?\[cameraRequest\]\)/);
-  assert.match(bouquetVp, /hasFittedRef/);
+  assert.match(bouquetVp, /lastViewModeRef/);
 });
 
 test('Default flower, stem, and vase render into bouquet placements for 1..6 flowers', () => {
@@ -65,7 +65,9 @@ test('Default flower, stem, and vase render into bouquet placements for 1..6 flo
     computeBouquetPlacements,
     composeAssembledBouquetGeometry,
     composePrintPlateGeometry,
+    composePrintPlateLayout,
   } = require(path.join(outDir, 'geometry/bouquetComposer.js'));
+  const { partsTo3MF } = require(path.join(outDir, 'geometry/threeMfExporter.js'));
 
   const flower = generateFlower(FLOWER_PRESETS[0].params);
   const stem = generateStem(STEM_PRESETS[0].params, FLOWER_PRESETS[0].params, true);
@@ -203,4 +205,22 @@ test('Default flower, stem, and vase render into bouquet placements for 1..6 flo
     assert.ok(plate.getAttribute('position').count > 0);
     plate.dispose();
   }
+
+  // Verify Print Plate Layout & Multi-Part .3MF serialization
+  const plateLayout = composePrintPlateLayout({
+    flowerGeometries: [flower.geometry, flower.geometry],
+    flowerColors: ['#d66d84', '#e3a84f'],
+    stemGeo: stem.geometry,
+    stemColor: '#7fa18b',
+    vaseGeo: vase.geometry,
+    vaseColor: '#efeae0',
+    count: 2,
+    pinGeo: pin.geometry,
+  });
+  assert.equal(plateLayout.parts.length, 7); // 1 vase + 2 flowers + 2 stems + 2 pins
+  assert.ok(plateLayout.totalWidthMm > 0 && plateLayout.totalDepthMm > 0);
+  const threeMfBytes = partsTo3MF(plateLayout.parts);
+  assert.equal(threeMfBytes[0], 0x50); // 'P'
+  assert.equal(threeMfBytes[1], 0x4b); // 'K'
+  assert.ok(threeMfBytes.byteLength > 1000);
 });

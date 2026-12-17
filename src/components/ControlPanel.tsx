@@ -10,12 +10,15 @@ import {
   CircleDot,
   Palette,
   Sparkles,
-  HelpCircle,
+  BookmarkPlus,
+  X,
 } from 'lucide-react';
+import { InfoTooltip, Section, SliderRow } from './FormControls';
 import {
   ArrangementMode,
   CenterStyle,
   FlowerParams,
+  FlowerPreset,
   MeshResolution,
   NozzleDiameter,
 } from '../types/flower';
@@ -24,124 +27,31 @@ import { FILAMENT_SWATCHES, FLOWER_PRESETS } from '../presets/flowerPresets';
 interface ControlPanelProps {
   params: FlowerParams;
   activePresetId: string | null;
+  customFlowers: FlowerPreset[];
   onChange: <K extends keyof FlowerParams>(key: K, value: FlowerParams[K]) => void;
   onSelectPreset: (presetId: string) => void;
+  onSaveCustomFlower: (name: string) => void;
+  onDeleteCustomFlower: (presetId: string) => void;
 }
-
-interface InfoTooltipProps {
-  text: string;
-}
-
-const InfoTooltip: React.FC<InfoTooltipProps> = ({ text }) => (
-  <span className="info-tip-wrap" tabIndex={0} aria-label={text}>
-    <HelpCircle size={12} className="info-tip-icon" />
-    <span className="info-tip-bubble" role="tooltip">
-      {text}
-    </span>
-  </span>
-);
-
-interface SliderRowProps {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  unit?: string;
-  hint?: string;
-  tooltip?: string;
-  locked?: boolean;
-  onChange: (val: number) => void;
-}
-
-const SliderRow: React.FC<SliderRowProps> = ({
-  label,
-  value,
-  min,
-  max,
-  step,
-  unit = '',
-  hint,
-  tooltip,
-  locked = false,
-  onChange,
-}) => {
-  const displayVal = Number.isInteger(step) ? value.toFixed(0) : value.toFixed(step < 0.1 ? 2 : 1);
-  return (
-    <div className="param-row">
-      <div className="param-header">
-        <span className="param-label">
-          {label}
-          {locked && <Lock size={11} className="inline-lock-icon" />}
-          {tooltip && <InfoTooltip text={tooltip} />}
-        </span>
-        <span className="param-value">
-          {displayVal}
-          {unit}
-        </span>
-      </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={Math.min(max, Math.max(min, value))}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="param-slider"
-      />
-      {hint && <div className="param-hint">{hint}</div>}
-    </div>
-  );
-};
-
-interface SectionProps {
-  title: string;
-  icon: React.ReactNode;
-  defaultOpen?: boolean;
-  badge?: string;
-  children: React.ReactNode;
-}
-
-const Section: React.FC<SectionProps> = ({
-  title,
-  icon,
-  defaultOpen = true,
-  badge,
-  children,
-}) => {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div className="control-section">
-      <button
-        type="button"
-        className="section-toggle"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-      >
-        <div className="section-toggle-left">
-          {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-          <span className="section-icon">{icon}</span>
-          <span className="section-title">{title}</span>
-        </div>
-        {badge && <span className="section-badge">{badge}</span>}
-      </button>
-      {open && <div className="section-body">{children}</div>}
-    </div>
-  );
-};
 
 export const ControlPanel: React.FC<ControlPanelProps> = ({
   params,
   activePresetId,
+  customFlowers,
   onChange,
   onSelectPreset,
+  onSaveCustomFlower,
+  onDeleteCustomFlower,
 }) => {
   const [presetsOpen, setPresetsOpen] = useState(true);
+  const [savingName, setSavingName] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const allPresets = [...FLOWER_PRESETS, ...customFlowers];
   const minThickness = Number((params.nozzleDiameter * 2).toFixed(2));
   const maxOuterAngle = params.supportFreeLock ? Math.max(15, params.maxOverhangDeg) : 78;
   const maxCurl = params.supportFreeLock ? 0.35 : 0.8;
   const activePresetName =
-    FLOWER_PRESETS.find((p) => p.id === activePresetId)?.name ?? 'Custom';
+    allPresets.find((p) => p.id === activePresetId)?.name ?? 'Custom';
 
   const nozzles: NozzleDiameter[] = [0.2, 0.4, 0.6, 0.8];
   const resolutions: { value: MeshResolution; label: string }[] = [
@@ -182,23 +92,97 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           <span className="section-badge">{activePresetName}</span>
         </button>
         {presetsOpen && (
-          <div className="presets-grid">
-            {FLOWER_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                className={`preset-chip ${activePresetId === preset.id ? 'active' : ''}`}
-                onClick={() => onSelectPreset(preset.id)}
-                title={preset.tagline}
+          <>
+            <div className="presets-grid">
+              {FLOWER_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`preset-chip ${activePresetId === preset.id ? 'active' : ''}`}
+                  onClick={() => onSelectPreset(preset.id)}
+                  title={preset.tagline}
+                >
+                  <span
+                    className="preset-dot"
+                    style={{ backgroundColor: preset.params.filamentColor }}
+                  />
+                  <span>{preset.name}</span>
+                </button>
+              ))}
+              {customFlowers.map((preset) => (
+                <div
+                  key={preset.id}
+                  className={`preset-chip custom-preset-chip ${activePresetId === preset.id ? 'active' : ''}`}
+                  title={preset.tagline}
+                >
+                  <button
+                    type="button"
+                    className="custom-preset-select"
+                    onClick={() => onSelectPreset(preset.id)}
+                  >
+                    <span
+                      className="preset-dot"
+                      style={{ backgroundColor: preset.params.filamentColor }}
+                    />
+                    <span>{preset.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="custom-preset-del"
+                    onClick={() => onDeleteCustomFlower(preset.id)}
+                    title={`Delete ${preset.name}`}
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {savingName ? (
+              <form
+                className="save-library-row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const trimmed = draftName.trim();
+                  if (!trimmed) return;
+                  onSaveCustomFlower(trimmed);
+                  setDraftName('');
+                  setSavingName(false);
+                }}
               >
-                <span
-                  className="preset-dot"
-                  style={{ backgroundColor: preset.params.filamentColor }}
+                <input
+                  type="text"
+                  className="save-library-input"
+                  placeholder="Name this flower..."
+                  value={draftName}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  autoFocus
                 />
-                <span>{preset.name}</span>
+                <button type="submit" className="btn-primary save-library-confirm">
+                  Save
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary save-library-cancel"
+                  onClick={() => setSavingName(false)}
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="btn-secondary save-library-btn"
+                onClick={() => {
+                  setDraftName(`Custom Flower ${customFlowers.length + 1}`);
+                  setSavingName(true);
+                }}
+              >
+                <BookmarkPlus size={13} />
+                <span>Save Flower to Library</span>
               </button>
-            ))}
-          </div>
+            )}
+          </>
         )}
       </div>
 
