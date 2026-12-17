@@ -513,8 +513,8 @@ export function generateStem(
     );
   }
 
-  // Rotate flat onto the build plate if flat print orientation is selected
-  if (params.printOrientation === 'flat' && !forceUpright) {
+  // Rotate for printing orientation (flat on bed or inverted collar-down for better adhesion)
+  if (!forceUpright && params.printOrientation === 'flat') {
     let minZ = Infinity;
     for (let i = 0; i < builder.positions.length; i += 3) {
       const y = builder.positions[i + 1];
@@ -523,6 +523,20 @@ export function generateStem(
       builder.positions[i + 1] = -z;
       builder.positions[i + 2] = y;
       if (y < minZ) minZ = y;
+    }
+    const shiftZ = -minZ;
+    for (let i = 2; i < builder.positions.length; i += 3) {
+      builder.positions[i] += shiftZ;
+    }
+  } else if (!forceUpright && params.printOrientation === 'collar_down') {
+    let minZ = Infinity;
+    for (let i = 0; i < builder.positions.length; i += 3) {
+      const y = builder.positions[i + 1];
+      const z = builder.positions[i + 2];
+      // Rotate 180 deg around X: (x, y, z) -> (x, -y, -z)
+      builder.positions[i + 1] = -y;
+      builder.positions[i + 2] = -z;
+      if (-z < minZ) minZ = -z;
     }
     const shiftZ = -minZ;
     for (let i = 2; i < builder.positions.length; i += 3) {

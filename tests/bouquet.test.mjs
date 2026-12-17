@@ -223,4 +223,17 @@ test('Default flower, stem, and vase render into bouquet placements for 1..6 flo
   assert.equal(threeMfBytes[0], 0x50); // 'P'
   assert.equal(threeMfBytes[1], 0x4b); // 'K'
   assert.ok(threeMfBytes.byteLength > 1000);
+  const threeMfText = new TextDecoder().decode(threeMfBytes);
+  assert.match(threeMfText, /<basematerials id="1">/);
+  assert.doesNotMatch(threeMfText, /<m:basematerials/);
+
+  // Verify collar_down stem orientation puts wider collar at Z = 0
+  const collarDownStem = generateStem(
+    { ...STEM_PRESETS[0].params, printOrientation: 'collar_down' },
+    FLOWER_PRESETS[0].params,
+    false
+  );
+  assert.equal(collarDownStem.report.isWatertight, true);
+  assert.ok(collarDownStem.geometry.boundingBox.min.z >= -0.05);
+  collarDownStem.geometry.dispose();
 });

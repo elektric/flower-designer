@@ -268,6 +268,7 @@ export const App: React.FC = () => {
         count: bouquetParams.flowerCount,
         pinGeo: flowerParams.snapFit && stemParams.snapFit ? generatedPin.geometry : undefined,
         pinColor: stemParams.filamentColor,
+        flipStemForPrint: stemParams.printOrientation === 'upright',
       }),
     [
       slotFlowerGeometries,
@@ -280,6 +281,7 @@ export const App: React.FC = () => {
       flowerParams.snapFit,
       stemParams.snapFit,
       generatedPin.geometry,
+      stemParams.printOrientation,
     ]
   );
 

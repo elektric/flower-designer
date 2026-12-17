@@ -115,8 +115,8 @@ function escapeXml(s: string): string {
 
 function normalizeColor(hex: string): string {
   const clean = hex.trim().replace(/^#/, '');
-  if (/^[0-9a-fA-F]{6}$/.test(clean)) return `#${clean.toUpperCase()}FF`;
-  return '#E3A84FFF';
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) return `#${clean.toUpperCase()}`;
+  return '#E3A84F';
 }
 
 /**
@@ -137,24 +137,27 @@ export function partsTo3MF(parts: ThreeMfPart[]): Uint8Array {
   const lines: string[] = [];
   lines.push('<?xml version="1.0" encoding="UTF-8"?>');
   lines.push(
-    '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">'
+    '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
   );
+  lines.push('  <metadata name="Title">FloraCAD 3D Print</metadata>');
+  lines.push('  <metadata name="Application">FloraCAD</metadata>');
   lines.push('  <resources>');
-  lines.push('    <m:basematerials id="1">');
+  lines.push('    <basematerials id="1">');
   colors.forEach((c, idx) => {
-    lines.push(`      <m:base name="Filament_${idx + 1}" displaycolor="${c}" />`);
+    lines.push(`      <base name="Filament_${idx + 1}" displaycolor="${c}" />`);
   });
-  lines.push('    </m:basematerials>');
+  lines.push('    </basematerials>');
 
   const v = new THREE.Vector3();
   const buildIds: number[] = [];
 
   parts.forEach((part, idx) => {
+    const pos = part.geometry.getAttribute('position');
+    if (!pos) return;
+
     const objId = idx + 2;
     buildIds.push(objId);
     const pIdx = colorIndexMap.get(normalizeColor(part.colorHex)) ?? 0;
-    const pos = part.geometry.getAttribute('position');
-    if (!pos) return;
 
     lines.push(
       `    <object id="${objId}" name="${escapeXml(part.name)}" type="model" pid="1" pindex="${pIdx}">`

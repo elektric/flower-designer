@@ -41,6 +41,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
   ];
   const orientations: { value: StemOrientation; label: string }[] = [
     { value: 'upright', label: 'Upright' },
+    { value: 'collar_down', label: 'Collar Down' },
     { value: 'flat', label: 'Flat on Bed' },
   ];
   const leafArrangements: { value: StemLeafArrangement; label: string }[] = [
@@ -92,14 +93,20 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
         <Section
           title="Print Orientation & Safety"
           icon={<ShieldCheck size={14} />}
-          badge={params.printOrientation === 'flat' ? 'Flat' : 'Upright'}
+          badge={
+            params.printOrientation === 'flat'
+              ? 'Flat'
+              : params.printOrientation === 'collar_down'
+                ? 'Collar Down'
+                : 'Upright'
+          }
           defaultOpen={true}
         >
           <div className="param-row">
             <div className="param-header">
               <span className="param-label">
                 Print Orientation
-                <InfoTooltip text="Upright prints standing up in one pass; Flat on Bed lays the stem sideways so tall stems don't wobble during printing." />
+                <InfoTooltip text="Collar Down prints the larger top collar face-down for strong bed adhesion; Flat on Bed lays the stem sideways; Upright previews standing up (Print Plate auto-flips vertical stems collar-down)." />
               </span>
             </div>
             <div className="segmented-group">

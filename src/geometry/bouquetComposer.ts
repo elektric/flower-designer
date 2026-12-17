@@ -486,8 +486,10 @@ function getBounds(geo: THREE.BufferGeometry): {
   minY: number;
   maxY: number;
   minZ: number;
+  maxZ: number;
   width: number;
   depth: number;
+  height: number;
 } {
   geo.computeBoundingBox();
   const b = geo.boundingBox!;
@@ -497,8 +499,10 @@ function getBounds(geo: THREE.BufferGeometry): {
     minY: b.min.y,
     maxY: b.max.y,
     minZ: b.min.z,
+    maxZ: b.max.z,
     width: b.max.x - b.min.x,
     depth: b.max.y - b.min.y,
+    height: b.max.z - b.min.z,
   };
 }
 
@@ -528,6 +532,7 @@ export function composePrintPlateLayout(opts: {
   count: number;
   pinGeo?: THREE.BufferGeometry;
   pinColor?: string;
+  flipStemForPrint?: boolean;
 }): PrintPlateLayout {
   const n = Math.round(clamp(opts.count, 1, 6));
   const rawItems: {
@@ -536,6 +541,7 @@ export function composePrintPlateLayout(opts: {
     x: number;
     y: number;
     minZ: number;
+    flipX?: boolean;
     width: number;
     depth: number;
     colorHex: string;
@@ -583,6 +589,9 @@ export function composePrintPlateLayout(opts: {
   }
 
   const stemColX = flowerColX + maxFlowerW * 0.5 + gap + stemB.width * 0.5;
+  // Flip vertical stems upside-down (180° around X) so the wider top collar prints face-down for bed adhesion
+  const shouldFlipStem =
+    opts.flipStemForPrint ?? stemB.height > Math.max(stemB.width, stemB.depth) * 1.4;
   for (let i = 0; i < n; i++) {
     const y = (i - (n - 1) * 0.5) * (stemB.depth + gap);
     rawItems.push({
@@ -590,7 +599,8 @@ export function composePrintPlateLayout(opts: {
       geometry: opts.stemGeo,
       x: stemColX,
       y,
-      minZ: stemB.minZ,
+      minZ: shouldFlipStem ? -stemB.maxZ : stemB.minZ,
+      flipX: shouldFlipStem,
       width: stemB.width,
       depth: stemB.depth,
       colorHex: opts.stemColor,
@@ -629,12 +639,18 @@ export function composePrintPlateLayout(opts: {
   const cx = (minX + maxX) * 0.5;
   const cy = (minY + maxY) * 0.5;
 
-  const parts: PrintPlatePart[] = rawItems.map((item) => ({
-    name: item.name,
-    geometry: item.geometry,
-    matrix: new THREE.Matrix4().makeTranslation(item.x - cx, item.y - cy, -item.minZ),
-    colorHex: item.colorHex,
-  }));
+  const parts: PrintPlatePart[] = rawItems.map((item) => {
+    const mat = new THREE.Matrix4().makeTranslation(item.x - cx, item.y - cy, -item.minZ);
+    if (item.flipX) {
+      mat.multiply(new THREE.Matrix4().makeRotationX(Math.PI));
+    }
+    return {
+      name: item.name,
+      geometry: item.geometry,
+      matrix: mat,
+      colorHex: item.colorHex,
+    };
+  });
 
   return {
     parts,
