@@ -128,6 +128,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     { value: 'draft', label: 'Draft' },
     { value: 'standard', label: 'Standard' },
     { value: 'high', label: 'High' },
+    { value: 'ultra_high', label: 'Ultra High' },
   ];
   const arrangements: { value: ArrangementMode; label: string }[] = [
     { value: 'golden_angle', label: 'Golden 137.5°' },
@@ -491,6 +492,37 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             unit=" mm"
             onChange={(v) => onChange('baseHeight', v)}
           />
+
+          <div className="constraint-toggle-card">
+            <div className="constraint-toggle-info">
+              <div className="constraint-toggle-title">
+                <span>Snap-Fit Base Socket</span>
+              </div>
+              <p className="constraint-toggle-desc">
+                Carves a support-free snap socket into the base to lock onto matching stems.
+              </p>
+            </div>
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={params.snapFit}
+                onChange={(e) => onChange('snapFit', e.target.checked)}
+              />
+              <span className="switch-track" />
+            </label>
+          </div>
+
+          {params.snapFit && (
+            <SliderRow
+              label="Snap Fit Clearance"
+              value={params.snapToleranceMm}
+              min={0.1}
+              max={0.4}
+              step={0.02}
+              unit=" mm"
+              onChange={(v) => onChange('snapToleranceMm', v)}
+            />
+          )}
 
           <div className="param-row">
             <div className="param-header">

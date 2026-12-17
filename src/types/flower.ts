@@ -1,7 +1,7 @@
 export type NozzleDiameter = 0.2 | 0.4 | 0.6 | 0.8;
 export type CenterStyle = 'dome' | 'seeds' | 'spiral_bud' | 'minimal';
 export type ArrangementMode = 'golden_angle' | 'alternating' | 'spiral';
-export type MeshResolution = 'draft' | 'standard' | 'high';
+export type MeshResolution = 'draft' | 'standard' | 'high' | 'ultra_high';
 
 export interface FlowerParams {
   // 3D Printer & Printability Constraints
@@ -14,6 +14,8 @@ export interface FlowerParams {
   // Base & Center Core
   baseDiameter: number; // mm (flat bed contact diameter)
   baseHeight: number; // mm
+  snapFit: boolean; // recessed snap-fit socket in bottom of flower base
+  snapToleranceMm: number; // 0.1..0.4 mm clearance
   centerStyle: CenterStyle;
   centerDiameter: number; // mm
   centerHeight: number; // mm

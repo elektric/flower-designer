@@ -435,6 +435,27 @@ export interface GeneratedFlower {
   report: PrintabilityReport;
 }
 
+export interface FlowerSocketMetrics {
+  collarRadius: number;
+  socketRadius: number;
+  socketDepth: number;
+}
+
+export function getFlowerSocketMetrics(params: FlowerParams): FlowerSocketMetrics {
+  const s = clamp(params.scale, 0.5, 2.0);
+  const baseRadius = Math.max(6, params.baseDiameter * 0.5 * s);
+  const baseHeight = Math.max(4, params.baseHeight * s);
+  const chamfer = clamp(params.elephantsFootChamfer, 0, Math.min(2.0, baseHeight * 0.35));
+  const flatBaseRadius = Math.max(3, baseRadius - chamfer);
+  const socketRadius = clamp(flatBaseRadius * 0.36, 2.4, 4.4);
+  const socketDepth = clamp(baseHeight * 0.58, 3.2, 5.8);
+  return {
+    collarRadius: baseRadius,
+    socketRadius,
+    socketDepth,
+  };
+}
+
 export function generateFlower(params: FlowerParams): GeneratedFlower {
   const s = clamp(params.scale, 0.5, 2.0);
   const minAllowedThickness = Number((params.nozzleDiameter * 2).toFixed(2));
@@ -442,10 +463,12 @@ export function generateFlower(params: FlowerParams): GeneratedFlower {
 
   const resConfig =
     params.resolution === 'draft'
-      ? { nu: 10, nv: 6, latheSeg: 32, seedLon: 8, seedLat: 4 }
-      : params.resolution === 'high'
-        ? { nu: 22, nv: 12, latheSeg: 64, seedLon: 12, seedLat: 6 }
-        : { nu: 16, nv: 8, latheSeg: 48, seedLon: 10, seedLat: 5 };
+      ? { nu: 14, nv: 9, latheSeg: 45, seedLon: 11, seedLat: 6 }
+      : params.resolution === 'ultra_high'
+        ? { nu: 121, nv: 66, latheSeg: 350, seedLon: 66, seedLat: 33 }
+        : params.resolution === 'high'
+          ? { nu: 31, nv: 17, latheSeg: 90, seedLon: 17, seedLat: 9 }
+          : { nu: 23, nv: 11, latheSeg: 68, seedLon: 14, seedLat: 7 };
 
   const builder = createMeshBuilder();
 
@@ -466,11 +489,25 @@ export function generateFlower(params: FlowerParams): GeneratedFlower {
     baseRadius + maxAllowedRadGrowth
   );
 
-  // 1. Build Watertight Receptacle + Center Core
+  // 1. Build Watertight Receptacle + Center Core (with optional recessed snap-fit socket)
   const latheProfile: [number, number][] = [];
-  latheProfile.push([0, 0]); // Bottom center pole on build plate Z = 0
-
   const flatBaseRadius = Math.max(3, baseRadius - chamfer);
+  const socketMetrics = getFlowerSocketMetrics(params);
+
+  if (params.snapFit && flatBaseRadius > socketMetrics.socketRadius + 1.4) {
+    const sr = socketMetrics.socketRadius;
+    const sd = socketMetrics.socketDepth;
+    const coneStartZ = Math.max(1.2, sd - sr * 0.72);
+    // Recessed socket ceiling (support-free conical roof) -> snap groove -> lead-in chamfer -> bed
+    latheProfile.push([0, sd]);
+    latheProfile.push([sr * 0.92, coneStartZ]);
+    latheProfile.push([sr + 0.28, sd * 0.48]); // subtle snap-ring undercut
+    latheProfile.push([sr, 0.45]);
+    latheProfile.push([sr + 0.35, 0]);
+  } else {
+    latheProfile.push([0, 0]); // Bottom center pole on build plate Z = 0
+  }
+
   latheProfile.push([flatBaseRadius, 0]);
   if (chamfer > 0.05) {
     latheProfile.push([baseRadius, chamfer]);
