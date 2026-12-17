@@ -14,6 +14,7 @@ import { MeshResolution, NozzleDiameter } from '../types/flower';
 import { StemLeafArrangement, StemOrientation, StemParams } from '../types/stem';
 import { FILAMENT_SWATCHES } from '../presets/flowerPresets';
 import { STEM_PRESETS } from '../presets/stemPresets';
+import { InfoTooltip, Section, SliderRow } from './FormControls';
 
 interface StemControlPanelProps {
   params: StemParams;
@@ -22,79 +23,6 @@ interface StemControlPanelProps {
   onChange: <K extends keyof StemParams>(key: K, value: StemParams[K]) => void;
   onSelectPreset: (presetId: string) => void;
 }
-
-interface SliderProps {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  unit?: string;
-  hint?: string;
-  onChange: (val: number) => void;
-}
-
-const SliderRow: React.FC<SliderProps> = ({
-  label,
-  value,
-  min,
-  max,
-  step,
-  unit = '',
-  hint,
-  onChange,
-}) => {
-  const displayVal = Number.isInteger(step) ? value.toFixed(0) : value.toFixed(step < 0.1 ? 2 : 1);
-  return (
-    <div className="param-row">
-      <div className="param-header">
-        <span className="param-label">{label}</span>
-        <span className="param-value">
-          {displayVal}
-          {unit}
-        </span>
-      </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={Math.min(max, Math.max(min, value))}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="param-slider"
-      />
-      {hint && <div className="param-hint">{hint}</div>}
-    </div>
-  );
-};
-
-const Section: React.FC<{
-  title: string;
-  icon: React.ReactNode;
-  defaultOpen?: boolean;
-  badge?: string;
-  children: React.ReactNode;
-}> = ({ title, icon, defaultOpen = true, badge, children }) => {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div className="control-section">
-      <button
-        type="button"
-        className="section-toggle"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-      >
-        <div className="section-toggle-left">
-          {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-          <span className="section-icon">{icon}</span>
-          <span className="section-title">{title}</span>
-        </div>
-        {badge && <span className="section-badge">{badge}</span>}
-      </button>
-      {open && <div className="section-body">{children}</div>}
-    </div>
-  );
-};
 
 export const StemControlPanel: React.FC<StemControlPanelProps> = ({
   params,
@@ -113,6 +41,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
   ];
   const orientations: { value: StemOrientation; label: string }[] = [
     { value: 'upright', label: 'Upright' },
+    { value: 'collar_down', label: 'Collar Down' },
     { value: 'flat', label: 'Flat on Bed' },
   ];
   const leafArrangements: { value: StemLeafArrangement; label: string }[] = [
@@ -164,12 +93,21 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
         <Section
           title="Print Orientation & Safety"
           icon={<ShieldCheck size={14} />}
-          badge={params.printOrientation === 'flat' ? 'Flat' : 'Upright'}
+          badge={
+            params.printOrientation === 'flat'
+              ? 'Flat'
+              : params.printOrientation === 'collar_down'
+                ? 'Collar Down'
+                : 'Upright'
+          }
           defaultOpen={true}
         >
           <div className="param-row">
             <div className="param-header">
-              <span className="param-label">Print Orientation</span>
+              <span className="param-label">
+                Print Orientation
+                <InfoTooltip text="Collar Down prints the larger top collar face-down for strong bed adhesion; Flat on Bed lays the stem sideways; Upright previews standing up (Print Plate auto-flips vertical stems collar-down)." />
+              </span>
             </div>
             <div className="segmented-group">
               {orientations.map((o) => (
@@ -193,6 +131,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
               <div className="constraint-toggle-title">
                 {params.supportFreeLock ? <Lock size={13} /> : <Unlock size={13} />}
                 <span>Support-Free Overhang Lock</span>
+                <InfoTooltip text="Keeps the top collar flare, leaves, and thorns tilted upright enough to print without plastic supports." />
               </div>
               <p className="constraint-toggle-desc">
                 Keeps collar flare, leaves, and thorns within your overhang limit.
@@ -215,12 +154,16 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
             max={60}
             step={1}
             unit="°"
+            tooltip="The steepest outward tilt allowed from straight up. 45° is safe on most FDM printers without supports."
             onChange={(v) => onChange('maxOverhangDeg', v)}
           />
 
           <div className="param-row">
             <div className="param-header">
-              <span className="param-label">Nozzle Diameter</span>
+              <span className="param-label">
+                Nozzle Diameter
+                <InfoTooltip text="The width of your 3D printer's nozzle. Leaves and walls stay at least twice this thick for solid printing." />
+              </span>
               <span className="param-value">{params.nozzleDiameter} mm</span>
             </div>
             <div className="segmented-group">
@@ -239,7 +182,10 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
 
           <div className="param-row">
             <div className="param-header">
-              <span className="param-label">Mesh Resolution</span>
+              <span className="param-label">
+                Mesh Resolution
+                <InfoTooltip text="Controls how smooth the exported 3D model is. Higher resolution makes rounder curves and larger files." />
+              </span>
             </div>
             <div className="segmented-group">
               {resolutions.map((r) => (
@@ -261,6 +207,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
             <div className="constraint-toggle-info">
               <div className="constraint-toggle-title">
                 <span>Match Flower Base ({flowerBaseDiameter} mm)</span>
+                <InfoTooltip text="Automatically sizes the top of the stem to match the bottom diameter of your current flower." />
               </div>
               <p className="constraint-toggle-desc">
                 Auto-sizes the top collar to match your current flower&apos;s base.
@@ -284,6 +231,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
               max={50}
               step={1}
               unit=" mm"
+              tooltip="Manual width of the flared cup at the top of the stem where the flower rests."
               onChange={(v) => onChange('topCollarDiameter', v)}
             />
           )}
@@ -292,6 +240,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
             <div className="constraint-toggle-info">
               <div className="constraint-toggle-title">
                 <span>Snap-Together Joint</span>
+                <InfoTooltip text="Carves a matching recessed socket into the top of the stem so a separate snap pin locks the flower and stem together." />
               </div>
               <p className="constraint-toggle-desc">
                 Carves a female snap-fit socket into the top of the stem to pair with the separate snap pin.
@@ -315,6 +264,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
               max={0.4}
               step={0.02}
               unit=" mm"
+              tooltip="Small gap left around the snap pin so it slides in snugly without needing glue. Increase slightly if your printer over-extrudes."
               hint="0.20 mm fits most FDM printers snugly without glue."
               onChange={(v) => onChange('snapToleranceMm', v)}
             />
@@ -327,6 +277,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
             max={220}
             step={5}
             unit=" mm"
+            tooltip="Total height of the stem from bottom tip to top collar."
             onChange={(v) => onChange('length', v)}
           />
           <SliderRow
@@ -336,6 +287,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
             max={12}
             step={0.5}
             unit=" mm"
+            tooltip="Thickness of the main stem stalk. Thicker stems feel sturdier and print more reliably upright."
             onChange={(v) => onChange('stemDiameter', v)}
           />
           <SliderRow
@@ -344,6 +296,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
             min={-0.5}
             max={0.5}
             step={0.02}
+            tooltip="Adds a gentle natural bend along the middle of the stem while keeping both ends straight."
             onChange={(v) => onChange('curveAmount', v)}
           />
         </Section>
@@ -360,13 +313,17 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
             min={0}
             max={8}
             step={1}
+            tooltip="How many leaves grow along the stem. Set to 0 for a bare stem."
             onChange={(v) => onChange('leafCount', v)}
           />
           {params.leafCount > 0 && (
             <>
               <div className="param-row">
                 <div className="param-header">
-                  <span className="param-label">Leaf Arrangement</span>
+                  <span className="param-label">
+                    Leaf Arrangement
+                    <InfoTooltip text="How leaves are spaced around the stem: Alternating zig-zags up, Spiral winds evenly, Opposite pairs leaves across from each other." />
+                  </span>
                 </div>
                 <div className="segmented-group">
                   {leafArrangements.map((a) => (
@@ -388,6 +345,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
                 max={45}
                 step={1}
                 unit=" mm"
+                tooltip="How long each leaf grows from the stem to its tip."
                 onChange={(v) => onChange('leafLength', v)}
               />
               <SliderRow
@@ -397,6 +355,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
                 max={22}
                 step={0.5}
                 unit=" mm"
+                tooltip="How wide each leaf is at its broadest point."
                 onChange={(v) => onChange('leafWidth', v)}
               />
               <SliderRow
@@ -406,6 +365,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
                 max={params.supportFreeLock ? Math.max(20, params.maxOverhangDeg) : 65}
                 step={1}
                 unit="°"
+                tooltip="How far outward each leaf leans from the stem. Smaller angles tuck closer to the stem (and fit narrower vases)."
                 onChange={(v) => onChange('leafAngleDeg', v)}
               />
               <SliderRow
@@ -414,6 +374,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
                 min={-0.3}
                 max={0.4}
                 step={0.02}
+                tooltip="Bends the leaf tip upward (negative) or outward/drooping (positive)."
                 onChange={(v) => onChange('leafCurl', v)}
               />
             </>
@@ -425,6 +386,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
             min={0}
             max={24}
             step={1}
+            tooltip="How many small thorns spiral up the stem shaft."
             onChange={(v) => onChange('thornCount', v)}
           />
           {params.thornCount > 0 && (
@@ -436,6 +398,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
                 max={8}
                 step={0.5}
                 unit=" mm"
+                tooltip="How far each thorn sticks out from the stem."
                 onChange={(v) => onChange('thornSize', v)}
               />
               <SliderRow
@@ -444,6 +407,7 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
                 min={0.3}
                 max={1.0}
                 step={0.05}
+                tooltip="Narrows the thorn base for a sleeker, sharper point."
                 onChange={(v) => onChange('thornSharpness', v)}
               />
             </>
@@ -452,6 +416,12 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
 
         <Section title="Filament Preview" icon={<Palette size={14} />} defaultOpen={false}>
           <div className="param-row">
+            <div className="param-header">
+              <span className="param-label">
+                Preview PLA Filament
+                <InfoTooltip text="Changes the on-screen preview color to match common PLA filament colors." />
+              </span>
+            </div>
             <div className="swatch-row">
               {FILAMENT_SWATCHES.map((sw) => (
                 <button

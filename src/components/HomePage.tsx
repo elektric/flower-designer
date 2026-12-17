@@ -36,8 +36,8 @@ export const HomePage: React.FC<HomePageProps> = ({ onSelectView }) => {
             onClick={() => onSelectView('flower', true)}
           >
             <Layers size={16} />
-            <span>Start Guided Flow (Flower → Stem → Vase)</span>
-            <ArrowRight size={16} />
+            <span className="home-flow-label">Start Guided Flow</span>
+            <span className="home-flow-steps">Flower · Stem · Vase · Bouquet</span>
           </button>
         </div>
 

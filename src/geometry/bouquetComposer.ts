@@ -486,8 +486,10 @@ function getBounds(geo: THREE.BufferGeometry): {
   minY: number;
   maxY: number;
   minZ: number;
+  maxZ: number;
   width: number;
   depth: number;
+  height: number;
 } {
   geo.computeBoundingBox();
   const b = geo.boundingBox!;
@@ -497,8 +499,163 @@ function getBounds(geo: THREE.BufferGeometry): {
     minY: b.min.y,
     maxY: b.max.y,
     minZ: b.min.z,
+    maxZ: b.max.z,
     width: b.max.x - b.min.x,
     depth: b.max.y - b.min.y,
+    height: b.max.z - b.min.z,
+  };
+}
+
+export interface PrintPlatePart {
+  name: string;
+  geometry: THREE.BufferGeometry;
+  matrix: THREE.Matrix4;
+  colorHex: string;
+}
+
+export interface PrintPlateLayout {
+  parts: PrintPlatePart[];
+  totalWidthMm: number;
+  totalDepthMm: number;
+}
+
+/**
+ * Computes centered Z = 0 Print Plate transforms for vase, flower(s), stem(s), and optional snap pin(s).
+ */
+export function composePrintPlateLayout(opts: {
+  flowerGeometries: THREE.BufferGeometry[];
+  flowerColors: string[];
+  stemGeo: THREE.BufferGeometry;
+  stemColor: string;
+  vaseGeo: THREE.BufferGeometry;
+  vaseColor: string;
+  count: number;
+  pinGeo?: THREE.BufferGeometry;
+  pinColor?: string;
+  flipStemForPrint?: boolean;
+}): PrintPlateLayout {
+  const n = Math.round(clamp(opts.count, 1, 6));
+  const rawItems: {
+    name: string;
+    geometry: THREE.BufferGeometry;
+    x: number;
+    y: number;
+    minZ: number;
+    flipX?: boolean;
+    width: number;
+    depth: number;
+    colorHex: string;
+  }[] = [];
+  const gap = 10;
+
+  const vaseB = getBounds(opts.vaseGeo);
+  const stemB = getBounds(opts.stemGeo);
+
+  rawItems.push({
+    name: 'Vase',
+    geometry: opts.vaseGeo,
+    x: 0,
+    y: 0,
+    minZ: vaseB.minZ,
+    width: vaseB.width,
+    depth: vaseB.depth,
+    colorHex: opts.vaseColor,
+  });
+
+  // Compute max flower span across slots
+  let maxFlowerW = 0;
+  let maxFlowerD = 0;
+  const flowerBounds = Array.from({ length: n }, (_, i) => {
+    const geo = opts.flowerGeometries[i] ?? opts.flowerGeometries[0];
+    const b = getBounds(geo);
+    maxFlowerW = Math.max(maxFlowerW, b.width);
+    maxFlowerD = Math.max(maxFlowerD, b.depth);
+    return { geo, b, color: opts.flowerColors[i] ?? opts.flowerColors[0] };
+  });
+
+  const flowerColX = vaseB.maxX + gap + maxFlowerW * 0.5;
+  for (let i = 0; i < n; i++) {
+    const y = (i - (n - 1) * 0.5) * (maxFlowerD + gap);
+    rawItems.push({
+      name: `Flower_${i + 1}`,
+      geometry: flowerBounds[i].geo,
+      x: flowerColX,
+      y,
+      minZ: flowerBounds[i].b.minZ,
+      width: flowerBounds[i].b.width,
+      depth: flowerBounds[i].b.depth,
+      colorHex: flowerBounds[i].color,
+    });
+  }
+
+  const stemColX = flowerColX + maxFlowerW * 0.5 + gap + stemB.width * 0.5;
+  // Flip vertical stems upside-down (180° around X) so the wider top collar prints face-down for bed adhesion
+  const shouldFlipStem =
+    opts.flipStemForPrint ?? stemB.height > Math.max(stemB.width, stemB.depth) * 1.4;
+  for (let i = 0; i < n; i++) {
+    const y = (i - (n - 1) * 0.5) * (stemB.depth + gap);
+    rawItems.push({
+      name: `Stem_${i + 1}`,
+      geometry: opts.stemGeo,
+      x: stemColX,
+      y,
+      minZ: shouldFlipStem ? -stemB.maxZ : stemB.minZ,
+      flipX: shouldFlipStem,
+      width: stemB.width,
+      depth: stemB.depth,
+      colorHex: opts.stemColor,
+    });
+  }
+
+  if (opts.pinGeo) {
+    const pinB = getBounds(opts.pinGeo);
+    const pinColX = stemColX + stemB.width * 0.5 + gap + pinB.width * 0.5;
+    for (let i = 0; i < n; i++) {
+      const y = (i - (n - 1) * 0.5) * (pinB.depth + gap);
+      rawItems.push({
+        name: `Snap_Pin_${i + 1}`,
+        geometry: opts.pinGeo,
+        x: pinColX,
+        y,
+        minZ: pinB.minZ,
+        width: pinB.width,
+        depth: pinB.depth,
+        colorHex: opts.pinColor ?? opts.stemColor,
+      });
+    }
+  }
+
+  // Center entire plate at (0, 0)
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity;
+  for (const item of rawItems) {
+    minX = Math.min(minX, item.x - item.width * 0.5);
+    maxX = Math.max(maxX, item.x + item.width * 0.5);
+    minY = Math.min(minY, item.y - item.depth * 0.5);
+    maxY = Math.max(maxY, item.y + item.depth * 0.5);
+  }
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+
+  const parts: PrintPlatePart[] = rawItems.map((item) => {
+    const mat = new THREE.Matrix4().makeTranslation(item.x - cx, item.y - cy, -item.minZ);
+    if (item.flipX) {
+      mat.multiply(new THREE.Matrix4().makeRotationX(Math.PI));
+    }
+    return {
+      name: item.name,
+      geometry: item.geometry,
+      matrix: mat,
+      colorHex: item.colorHex,
+    };
+  });
+
+  return {
+    parts,
+    totalWidthMm: Number((maxX - minX).toFixed(1)),
+    totalDepthMm: Number((maxY - minY).toFixed(1)),
   };
 }
 
@@ -512,71 +669,37 @@ export function composePrintPlateGeometry(
   count = 1,
   pinGeo?: THREE.BufferGeometry
 ): THREE.BufferGeometry {
-  const n = Math.round(clamp(count, 1, 6));
-  const items: { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[] = [];
-  const gap = 12;
-
-  const vaseB = getBounds(vaseGeo);
-  const flowerB = getBounds(flowerGeo);
-  const stemB = getBounds(stemGeo);
-
-  // Place Vase on the left
-  items.push({
-    geometry: vaseGeo,
-    matrix: new THREE.Matrix4().makeTranslation(0, 0, -vaseB.minZ),
+  const layout = composePrintPlateLayout({
+    flowerGeometries: [flowerGeo],
+    flowerColors: ['#ffffff'],
+    stemGeo,
+    stemColor: '#ffffff',
+    vaseGeo,
+    vaseColor: '#ffffff',
+    count,
+    pinGeo,
   });
-
-  // Place Flower(s) in a column to the right of the vase
-  const flowerColX = vaseB.maxX + gap + flowerB.width * 0.5;
-  for (let i = 0; i < n; i++) {
-    const y = (i - (n - 1) * 0.5) * (flowerB.depth + gap);
-    items.push({
-      geometry: flowerGeo,
-      matrix: new THREE.Matrix4().makeTranslation(flowerColX, y, -flowerB.minZ),
-    });
-  }
-
-  // Place Stem(s) to the right of the flowers
-  const stemColX = flowerColX + flowerB.width * 0.5 + gap + stemB.width * 0.5;
-  for (let i = 0; i < n; i++) {
-    const y = (i - (n - 1) * 0.5) * (stemB.depth + gap);
-    items.push({
-      geometry: stemGeo,
-      matrix: new THREE.Matrix4().makeTranslation(stemColX, y, -stemB.minZ),
-    });
-  }
-
-  // Place Snap Pin(s) to the right of the stems when snapFit is enabled
-  if (pinGeo) {
-    const pinB = getBounds(pinGeo);
-    const pinColX = stemColX + stemB.width * 0.5 + gap + pinB.width * 0.5;
-    for (let i = 0; i < n; i++) {
-      const y = (i - (n - 1) * 0.5) * (pinB.depth + gap);
-      items.push({
-        geometry: pinGeo,
-        matrix: new THREE.Matrix4().makeTranslation(pinColX, y, -pinB.minZ),
-      });
-    }
-  }
-
-  return mergeTransformedGeometries(items);
+  return mergeTransformedGeometries(
+    layout.parts.map((p) => ({ geometry: p.geometry, matrix: p.matrix }))
+  );
 }
 
 /**
  * Merges vase + assembled stems + flowers in 3D space into one STL-ready geometry.
  */
 export function composeAssembledBouquetGeometry(
-  flowerGeo: THREE.BufferGeometry,
+  flowerGeoOrList: THREE.BufferGeometry | THREE.BufferGeometry[],
   uprightStemGeo: THREE.BufferGeometry,
   vaseGeo: THREE.BufferGeometry,
   placements: BouquetPlacement[]
 ): THREE.BufferGeometry {
+  const list = Array.isArray(flowerGeoOrList) ? flowerGeoOrList : [flowerGeoOrList];
   const items: { geometry: THREE.BufferGeometry; matrix?: THREE.Matrix4 }[] = [
     { geometry: vaseGeo },
   ];
-  for (const p of placements) {
+  placements.forEach((p, i) => {
     items.push({ geometry: uprightStemGeo, matrix: p.stemMatrix });
-    items.push({ geometry: flowerGeo, matrix: p.flowerMatrix });
-  }
+    items.push({ geometry: list[i] ?? list[0], matrix: p.flowerMatrix });
+  });
   return mergeTransformedGeometries(items);
 }

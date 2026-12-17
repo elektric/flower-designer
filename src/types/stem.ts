@@ -1,6 +1,6 @@
 import { MeshResolution, NozzleDiameter } from './flower';
 
-export type StemOrientation = 'upright' | 'flat';
+export type StemOrientation = 'upright' | 'collar_down' | 'flat';
 export type StemLeafArrangement = 'alternating' | 'spiral' | 'opposite';
 
 export interface StemParams {
