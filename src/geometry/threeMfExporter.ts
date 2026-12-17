@@ -140,8 +140,6 @@ export function partsTo3MF(parts: ThreeMfPart[]): Uint8Array {
     '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
   );
   lines.push('  <metadata name="Title">FloraCAD 3D Print</metadata>');
-  lines.push('  <metadata name="Application">BambuStudio-01.09.00.00</metadata>');
-  lines.push('  <metadata name="BambuStudio:3mfVersion">1</metadata>');
   lines.push('  <resources>');
   lines.push('    <basematerials id="1">');
   colors.forEach((c, idx) => {
