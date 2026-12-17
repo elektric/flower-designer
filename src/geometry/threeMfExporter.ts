@@ -140,7 +140,8 @@ export function partsTo3MF(parts: ThreeMfPart[]): Uint8Array {
     '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
   );
   lines.push('  <metadata name="Title">FloraCAD 3D Print</metadata>');
-  lines.push('  <metadata name="Application">FloraCAD</metadata>');
+  lines.push('  <metadata name="Application">BambuStudio-01.09.00.00</metadata>');
+  lines.push('  <metadata name="BambuStudio:3mfVersion">1</metadata>');
   lines.push('  <resources>');
   lines.push('    <basematerials id="1">');
   colors.forEach((c, idx) => {
@@ -150,6 +151,8 @@ export function partsTo3MF(parts: ThreeMfPart[]): Uint8Array {
 
   const v = new THREE.Vector3();
   const buildIds: number[] = [];
+  const modelSettingsObjects: string[] = [];
+  const plateInstances: string[] = [];
 
   parts.forEach((part, idx) => {
     const pos = part.geometry.getAttribute('position');
@@ -158,6 +161,20 @@ export function partsTo3MF(parts: ThreeMfPart[]): Uint8Array {
     const objId = idx + 2;
     buildIds.push(objId);
     const pIdx = colorIndexMap.get(normalizeColor(part.colorHex)) ?? 0;
+    const extruder = pIdx + 1;
+
+    modelSettingsObjects.push(
+      `  <object id="${objId}">`,
+      `    <metadata key="name" value="${escapeXml(part.name)}"/>`,
+      `    <metadata key="extruder" value="${extruder}"/>`,
+      '  </object>'
+    );
+    plateInstances.push(
+      '    <model_instance>',
+      `      <metadata key="object_id" value="${objId}"/>`,
+      '      <metadata key="instance_id" value="0"/>',
+      '    </model_instance>'
+    );
 
     lines.push(
       `    <object id="${objId}" name="${escapeXml(part.name)}" type="model" pid="1" pindex="${pIdx}">`
@@ -212,6 +229,7 @@ export function partsTo3MF(parts: ThreeMfPart[]): Uint8Array {
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n' +
     '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" />\n' +
     '  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml" />\n' +
+    '  <Default Extension="config" ContentType="text/xml" />\n' +
     '</Types>\n';
   const relsXml =
     '<?xml version="1.0" encoding="UTF-8"?>\n' +
@@ -219,10 +237,34 @@ export function partsTo3MF(parts: ThreeMfPart[]): Uint8Array {
     '  <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2015/02/3dmodel" />\n' +
     '</Relationships>\n';
 
+  const modelSettingsXml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<config>',
+    ...modelSettingsObjects,
+    '  <plate>',
+    '    <metadata key="platter_id" value="1"/>',
+    '    <metadata key="platter_name" value="FloraCAD Plate"/>',
+    ...plateInstances,
+    '  </plate>',
+    '</config>',
+  ].join('\n');
+
+  const projectSettingsJson = JSON.stringify(
+    {
+      filament_colour: colors,
+      filament_type: colors.map(() => 'PLA'),
+      version: '01.09.00.00',
+    },
+    null,
+    2
+  );
+
   return buildZip([
     { name: '[Content_Types].xml', data: enc.encode(contentTypesXml) },
     { name: '_rels/.rels', data: enc.encode(relsXml) },
     { name: '3D/3dmodel.model', data: enc.encode(lines.join('\n')) },
+    { name: 'Metadata/model_settings.config', data: enc.encode(modelSettingsXml) },
+    { name: 'Metadata/project_settings.config', data: enc.encode(projectSettingsJson) },
   ]);
 }
 
