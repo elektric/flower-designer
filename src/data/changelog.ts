@@ -16,7 +16,7 @@ export const RELEASE_NOTES: ReleaseEntry[] = [
     features: [
       'Added Mix & Match Flowers in Bouquet & Export so each of the 1–6 slots can use a different flower preset and PLA color.',
       'Added Save Flower to Library in the Flower Designer so custom-sculpted flowers can be saved, shared, and mixed into bouquets.',
-      'Added multi-part, multi-color .3MF export for Bambu Studio, PrusaSlicer, and OrcaSlicer.',
+      'Added multi-part, multi-color .3MF export (requires Bambu Studio 2.9.x or higher, PrusaSlicer, or OrcaSlicer).',
       'Added 3D Print Plate (Z=0) preview toggle alongside Iso/Side/Top/Base camera presets in Bouquet view.',
       'Added a 3D vertical Height Ruler and Build Plate Width/Length markings across all viewports.',
       'Added Printer Bed Size selector (180mm, 220mm, 256mm, 300mm) with Print Plate overflow warnings.',

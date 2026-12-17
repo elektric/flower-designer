@@ -312,7 +312,7 @@ export const BouquetControlPanel: React.FC<BouquetControlPanelProps> = ({
               <span>Export Multi-Color .3MF</span>
             </button>
             <div className="param-hint">
-              Recommended for Bambu Studio, PrusaSlicer &amp; OrcaSlicer — keeps every part separate and colored.
+              Requires Bambu Studio 2.9.x+ (or PrusaSlicer / OrcaSlicer) — keeps every part separate and colored.
             </div>
 
             <button
