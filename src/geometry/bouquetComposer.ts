@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BouquetParams } from '../types/studio';
+import { StemCollisionPoint } from './stemGenerator';
 import { clamp, DEG2RAD, GOLDEN_ANGLE_RAD } from './meshUtils';
 
 export interface BouquetPlacement {
@@ -7,63 +8,439 @@ export interface BouquetPlacement {
   flowerMatrix: THREE.Matrix4;
 }
 
-/**
- * Computes 3D transforms for 1..6 stem+flower pairs arranged inside the vase.
- */
-export function computeBouquetPlacements(
-  bouquet: BouquetParams,
+export interface BouquetLayoutResult {
+  placements: BouquetPlacement[];
+  hasClipping: boolean;
+  warnings: string[];
+}
+
+export interface BouquetPlacementOptions {
+  vaseHeightMm: number;
+  neckInnerRadiusMm: number;
+  innerProfileR?: number[];
+  stemLengthMm: number;
+  stemRadiusMm?: number;
+  stemCurveAmount?: number;
+  stemSamples?: StemCollisionPoint[];
+  flowerRadiusMm?: number;
+  flowerHeightMm?: number;
+}
+
+function sampleVaseInnerRadius(
+  z: number,
   vaseHeightMm: number,
   neckInnerRadiusMm: number,
-  stemLengthMm: number
-): BouquetPlacement[] {
-  const count = Math.round(clamp(bouquet.flowerCount, 1, 6));
-  const placements: BouquetPlacement[] = [];
+  innerProfileR?: number[]
+): number {
+  if (!innerProfileR || innerProfileR.length === 0) return neckInnerRadiusMm;
+  const t = clamp(z / Math.max(1, vaseHeightMm), 0, 1);
+  const pos = t * (innerProfileR.length - 1);
+  const i0 = Math.floor(pos);
+  const i1 = Math.min(innerProfileR.length - 1, i0 + 1);
+  const frac = pos - i0;
+  return innerProfileR[i0] + (innerProfileR[i1] - innerProfileR[i0]) * frac;
+}
 
-  // Base floor inside vase
+interface StemPose {
+  az: number;
+  spin: number;
+  tiltRad: number;
+  neckOffsetR: number;
+  tangentOffset: number;
+  extraZ: number;
+}
+
+function buildStemMatrix(
+  pose: StemPose,
+  vaseHeightMm: number,
+  stemLengthMm: number,
+  flowerRadiusMm: number
+): {
+  stemMatrix: THREE.Matrix4;
+  baseX: number;
+  baseY: number;
+  baseZ: number;
+  cosA: number;
+  sinA: number;
+  cosT: number;
+  sinT: number;
+  topZ: number;
+} {
   const vaseFloorZ = 5;
-  const maxTiltDeg = 18 * bouquet.spread;
+  const cosT = Math.cos(pose.tiltRad);
+  const sinT = Math.sin(pose.tiltRad);
 
+  // At least 60% of the stem must stay inside the vase (z <= vaseHeightMm)
+  const maxBaseZFor60Pct = Math.max(vaseFloorZ, vaseHeightMm - 0.6 * stemLengthMm * cosT);
+  const minRimClearZ = vaseHeightMm + flowerRadiusMm * sinT + 4;
+  const minTopZ = Math.max(minRimClearZ, vaseFloorZ + stemLengthMm * cosT);
+  const rawBaseZ = minTopZ - stemLengthMm * cosT + pose.extraZ;
+  const baseZ = clamp(rawBaseZ, vaseFloorZ, maxBaseZFor60Pct);
+  const topZ = baseZ + stemLengthMm * cosT;
+
+  const zNeck = vaseHeightMm * 0.9;
+  const sNeck = clamp((zNeck - baseZ) / Math.max(0.1, cosT), 0, stemLengthMm);
+  const baseR = pose.neckOffsetR - sNeck * sinT;
+
+  const cosA = Math.cos(pose.az);
+  const sinA = Math.sin(pose.az);
+  const baseX = baseR * cosA - pose.tangentOffset * sinA;
+  const baseY = baseR * sinA + pose.tangentOffset * cosA;
+
+  const stemMatrix = new THREE.Matrix4();
+  const trans = new THREE.Matrix4().makeTranslation(baseX, baseY, baseZ);
+  const rotZ = new THREE.Matrix4().makeRotationZ(pose.az);
+  const rotY = new THREE.Matrix4().makeRotationY(pose.tiltRad);
+  const rotSpin = new THREE.Matrix4().makeRotationZ(pose.spin);
+  stemMatrix.multiply(trans).multiply(rotZ).multiply(rotY).multiply(rotSpin);
+
+  return { stemMatrix, baseX, baseY, baseZ, cosA, sinA, cosT, sinT, topZ };
+}
+
+function transformSamples(
+  samples: StemCollisionPoint[],
+  mat: THREE.Matrix4
+): { x: number; y: number; z: number; r: number }[] {
+  const v = new THREE.Vector3();
+  return samples.map((s) => {
+    v.set(s.x, s.y, s.z).applyMatrix4(mat);
+    return { x: v.x, y: v.y, z: v.z, r: s.r };
+  });
+}
+
+function defaultShaftSamples(stemLen: number, stemR: number, stemCurve: number): StemCollisionPoint[] {
+  const pts: StemCollisionPoint[] = [];
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    const curveT = clamp((t - 0.05) / 0.9, 0, 1);
+    const sCurve = Math.sin(curveT * Math.PI);
+    pts.push({
+      x: stemCurve * stemLen * 0.14 * sCurve * sCurve,
+      y: 0,
+      z: t * stemLen,
+      r: stemR,
+    });
+  }
+  return pts;
+}
+
+/**
+ * Optimizes 1..6 stem+flower orientations inside the vase to minimize all clipping,
+ * and reports warnings if the vase is too small for a collision-free fit.
+ */
+export function analyzeAndComputeBouquetPlacements(
+  bouquet: BouquetParams,
+  opts: BouquetPlacementOptions
+): BouquetLayoutResult {
+  const count = Math.round(clamp(bouquet.flowerCount, 1, 6));
+  const vaseH = opts.vaseHeightMm;
+  const neckInnerR = opts.neckInnerRadiusMm;
+  const stemLen = opts.stemLengthMm;
+  const stemR = opts.stemRadiusMm ?? 3.5;
+  const stemCurve = opts.stemCurveAmount ?? 0;
+  const flowerR = opts.flowerRadiusMm ?? 30;
+  const flowerH = opts.flowerHeightMm ?? 34;
+  const localSamples = opts.stemSamples ?? defaultShaftSamples(stemLen, stemR, stemCurve);
+
+  const maxTiltRad = (16 + 26 * bouquet.spread) * DEG2RAD;
+  const maxNeckR = Math.max(0, neckInnerR - stemR - 1.2);
+  const hasCenter = count >= 4;
+
+  // 1. Initial gravity-settled poses (stems rest on vase floor and lean naturally toward neck)
+  const poses: StemPose[] = [];
   for (let i = 0; i < count; i++) {
-    const isCenter = count >= 4 && i === 0;
-    const ringCount = count >= 4 ? count - 1 : count;
-    const ringIdx = count >= 4 ? i - 1 : i;
+    if (count === 1) {
+      // Single dropped flower leans gently against the neck or sits near center
+      const naturalTilt = Math.min(maxTiltRad * 0.25, 6 * bouquet.spread * DEG2RAD);
+      poses.push({ az: 0.4, spin: 0, tiltRad: naturalTilt, neckOffsetR: 0, tangentOffset: 0, extraZ: 0 });
+      continue;
+    }
+    const isCenter = hasCenter && i === 0;
+    const ringCount = hasCenter ? count - 1 : count;
+    const ringIdx = hasCenter ? i - 1 : i;
 
     const az = isCenter ? 0 : (ringIdx / ringCount) * Math.PI * 2 + GOLDEN_ANGLE_RAD * 0.25;
-    const tiltDeg = isCenter ? 2 * bouquet.spread : maxTiltDeg * (0.75 + 0.25 * ((ringIdx % 2) * 0.5));
-    const tiltRad = tiltDeg * DEG2RAD;
+    // Gravity pulls outer stems to lean against the neck rim while center sits higher & more upright
+    const tiltRad = isCenter ? 2 * bouquet.spread * DEG2RAD : maxTiltRad * 0.72;
+    const neckOffsetR = isCenter ? 0 : Math.min(maxNeckR * 0.72, Math.max(stemR + 1.5, maxNeckR * 0.52));
+    const tangentOffset = isCenter
+      ? 0
+      : Math.min(maxNeckR * 0.45, Math.max(stemR * 1.65, 5.5));
+    const extraZ = isCenter
+      ? Math.min(vaseH * 0.22, flowerH * (0.45 + 0.3 * bouquet.heightVariation))
+      : (ringIdx % 2) * Math.min(vaseH * 0.14, flowerH * 0.22 * bouquet.heightVariation);
 
-    // Ensure stem stays inside the vase neck opening
-    const neckR = isCenter ? 0 : Math.min(neckInnerRadiusMm * 0.55, 14 * bouquet.spread);
-    const heightStep = isCenter
-      ? 14 * bouquet.heightVariation
-      : ((ringIdx % 3) - 1) * 9 * bouquet.heightVariation;
+    poses.push({
+      az,
+      spin: i * GOLDEN_ANGLE_RAD,
+      tiltRad,
+      neckOffsetR,
+      tangentOffset,
+      extraZ,
+    });
+  }
 
-    // Position stem base inside the vase so flower head clears the rim nicely
-    const targetTopZ = Math.max(vaseHeightMm + 18, vaseFloorZ + stemLengthMm) + heightStep;
-    const baseZ = Math.max(vaseFloorZ, targetTopZ - stemLengthMm * Math.cos(tiltRad));
+  const minFlowerHorizDist = flowerR * 1.82;
+  const minFlowerVertDist = flowerH * 0.88;
 
-    const stemMatrix = new THREE.Matrix4();
-    const rotZ = new THREE.Matrix4().makeRotationZ(az);
-    const rotY = new THREE.Matrix4().makeRotationY(tiltRad);
-    const trans = new THREE.Matrix4().makeTranslation(
-      neckR * Math.cos(az) - Math.sin(tiltRad) * stemLengthMm * 0.45 * Math.cos(az),
-      neckR * Math.sin(az) - Math.sin(tiltRad) * stemLengthMm * 0.45 * Math.sin(az),
-      baseZ
-    );
-    stemMatrix.multiply(trans).multiply(rotZ).multiply(rotY);
+  // 2. Optimize each stem's self-spin (12 angles) to tuck leaves away from vase walls
+  for (let i = 0; i < count; i++) {
+    let bestSpin = poses[i].spin;
+    let bestPen = Infinity;
+    for (let k = 0; k < 12; k++) {
+      const candSpin = (k / 12) * Math.PI * 2;
+      const tf = buildStemMatrix({ ...poses[i], spin: candSpin }, vaseH, stemLen, flowerR);
+      const pts = transformSamples(localSamples, tf.stemMatrix);
+      let pen = 0;
+      for (const pt of pts) {
+        if (pt.z >= vaseH - 1) continue;
+        const allowed =
+          sampleVaseInnerRadius(pt.z, vaseH, neckInnerR, opts.innerProfileR) - pt.r - 0.5;
+        const r = Math.hypot(pt.x, pt.y);
+        if (r > allowed) pen += r - allowed;
+      }
+      if (pen < bestPen) {
+        bestPen = pen;
+        bestSpin = candSpin;
+      }
+    }
+    poses[i].spin = bestSpin;
+  }
 
-    // Flower sits at the top of the stem (local (0, 0, stemLengthMm))
-    const flowerLocalOffset = new THREE.Matrix4().makeTranslation(0, 0, stemLengthMm);
+  const shaftOnly = defaultShaftSamples(stemLen, stemR, stemCurve);
+
+  // 3. Iterative collision solver
+  const iters = count === 1 ? 6 : 42;
+  for (let iter = 0; iter < iters; iter++) {
+    // (a) Separate overlapping flower heads
+    for (let i = 0; i < count; i++) {
+      for (let j = i + 1; j < count; j++) {
+        const ti = buildStemMatrix(poses[i], vaseH, stemLen, flowerR);
+        const tj = buildStemMatrix(poses[j], vaseH, stemLen, flowerR);
+
+        const ciX = ti.baseX + (stemLen + flowerH * 0.42) * ti.sinT * ti.cosA;
+        const ciY = ti.baseY + (stemLen + flowerH * 0.42) * ti.sinT * ti.sinA;
+        const ciZ = ti.baseZ + (stemLen + flowerH * 0.42) * ti.cosT;
+
+        const cjX = tj.baseX + (stemLen + flowerH * 0.42) * tj.sinT * tj.cosA;
+        const cjY = tj.baseY + (stemLen + flowerH * 0.42) * tj.sinT * tj.sinA;
+        const cjZ = tj.baseZ + (stemLen + flowerH * 0.42) * tj.cosT;
+
+        const horizDist = Math.hypot(cjX - ciX, cjY - ciY);
+        const vertDist = Math.abs(cjZ - ciZ);
+
+        if (horizDist < minFlowerHorizDist && vertDist < minFlowerVertDist) {
+          if (!(hasCenter && i === 0)) {
+            poses[i].tiltRad = Math.min(maxTiltRad, poses[i].tiltRad + 0.014);
+            poses[i].neckOffsetR = Math.min(maxNeckR, poses[i].neckOffsetR + 0.3);
+          }
+          poses[j].tiltRad = Math.min(maxTiltRad, poses[j].tiltRad + 0.016);
+          poses[j].neckOffsetR = Math.min(maxNeckR, poses[j].neckOffsetR + 0.35);
+
+          if (hasCenter && i === 0) {
+            poses[i].extraZ += 1.8;
+          } else if (cjZ >= ciZ) {
+            poses[j].extraZ += 1.4;
+          } else {
+            poses[i].extraZ += 1.4;
+          }
+        }
+      }
+    }
+
+    // (b) Separate colliding stem shafts (maintaining a consistent spiral-bundle tangent)
+    const shaftClouds = poses.map((p) => {
+      const tf = buildStemMatrix(p, vaseH, stemLen, flowerR);
+      return transformSamples(shaftOnly, tf.stemMatrix);
+    });
+
+    for (let i = 0; i < count; i++) {
+      for (let j = i + 1; j < count; j++) {
+        const ptsI = shaftClouds[i];
+        const ptsJ = shaftClouds[j];
+        let minClearance = Infinity;
+        let overlapZ = 0;
+
+        for (let a = 0; a < ptsI.length; a++) {
+          for (let b = 0; b < ptsJ.length; b++) {
+            const d = Math.hypot(
+              ptsJ[b].x - ptsI[a].x,
+              ptsJ[b].y - ptsI[a].y,
+              ptsJ[b].z - ptsI[a].z
+            );
+            const req = ptsI[a].r + ptsJ[b].r + 0.6;
+            const clr = d - req;
+            if (clr < minClearance) {
+              minClearance = clr;
+              overlapZ = ptsI[a].z;
+            }
+          }
+        }
+
+        if (minClearance < 0) {
+          if (!(hasCenter && i === 0)) {
+            poses[i].tangentOffset = Math.min(maxNeckR * 0.65, poses[i].tangentOffset + 0.5);
+            poses[i].neckOffsetR = Math.min(maxNeckR, poses[i].neckOffsetR + 0.4);
+          }
+          poses[j].tangentOffset = Math.min(maxNeckR * 0.65, poses[j].tangentOffset + 0.5);
+          poses[j].neckOffsetR = Math.min(maxNeckR, poses[j].neckOffsetR + 0.4);
+          if (overlapZ > vaseH * 0.4) {
+            poses[j].extraZ += 0.8;
+          }
+        }
+      }
+    }
+
+    // (c) Enforce stem + leaf containment inside the vase's inner wall
+    for (let i = 0; i < count; i++) {
+      const p = poses[i];
+      for (let pass = 0; pass < 5; pass++) {
+        const tf = buildStemMatrix(p, vaseH, stemLen, flowerR);
+        const pts = transformSamples(localSamples, tf.stemMatrix);
+        let maxOver = 0;
+        let worstZ = 0;
+        for (const pt of pts) {
+          if (pt.z >= vaseH - 1) continue;
+          const allowed =
+            sampleVaseInnerRadius(pt.z, vaseH, neckInnerR, opts.innerProfileR) - pt.r - 0.6;
+          const over = Math.hypot(pt.x, pt.y) - allowed;
+          if (over > maxOver) {
+            maxOver = over;
+            worstZ = pt.z;
+          }
+        }
+        if (maxOver <= 0) break;
+
+        // First try rotating stem spin so leaves tuck inward away from the wall
+        let improvedSpin = false;
+        for (let k = 0; k < 8; k++) {
+          const candSpin = (k / 8) * Math.PI * 2;
+          const candTf = buildStemMatrix({ ...p, spin: candSpin }, vaseH, stemLen, flowerR);
+          const candPts = transformSamples(localSamples, candTf.stemMatrix);
+          let candOver = 0;
+          for (const pt of candPts) {
+            if (pt.z >= vaseH - 1) continue;
+            const allowed =
+              sampleVaseInnerRadius(pt.z, vaseH, neckInnerR, opts.innerProfileR) - pt.r - 0.6;
+            candOver = Math.max(candOver, Math.hypot(pt.x, pt.y) - allowed);
+          }
+          if (candOver < maxOver - 0.3) {
+            p.spin = candSpin;
+            maxOver = candOver;
+            improvedSpin = true;
+          }
+        }
+        if (maxOver <= 0) break;
+        if (improvedSpin && maxOver < 1.0) continue;
+
+        p.tiltRad = Math.max(0, p.tiltRad * 0.85);
+        p.neckOffsetR = Math.max(0, p.neckOffsetR * 0.82);
+        if (Math.abs(p.tangentOffset) > maxNeckR * 0.55) {
+          p.tangentOffset *= 0.88;
+        }
+        if (worstZ > vaseH * 0.45) {
+          p.extraZ += Math.min(4, maxOver * 0.8);
+        }
+      }
+    }
+  }
+
+  // 4. Build final transforms & audit for any remaining unavoidable clipping
+  const placements: BouquetPlacement[] = [];
+  const finalClouds: { x: number; y: number; z: number; r: number }[][] = [];
+  const finalShaftClouds: { x: number; y: number; z: number; r: number }[][] = [];
+  const flowerCenters: { x: number; y: number; z: number }[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const p = poses[i];
+    const tf = buildStemMatrix(p, vaseH, stemLen, flowerR);
+    finalClouds.push(transformSamples(localSamples, tf.stemMatrix));
+    finalShaftClouds.push(transformSamples(shaftOnly, tf.stemMatrix));
+
+    flowerCenters.push({
+      x: tf.baseX + (stemLen + flowerH * 0.42) * tf.sinT * tf.cosA,
+      y: tf.baseY + (stemLen + flowerH * 0.42) * tf.sinT * tf.sinA,
+      z: tf.baseZ + (stemLen + flowerH * 0.42) * tf.cosT,
+    });
+
+    const flowerLocalOffset = new THREE.Matrix4().makeTranslation(0, 0, stemLen);
     const flowerSpin = new THREE.Matrix4().makeRotationZ(i * GOLDEN_ANGLE_RAD);
     const flowerMatrix = new THREE.Matrix4()
-      .copy(stemMatrix)
+      .copy(tf.stemMatrix)
       .multiply(flowerLocalOffset)
       .multiply(flowerSpin);
 
-    placements.push({ stemMatrix, flowerMatrix });
+    placements.push({ stemMatrix: tf.stemMatrix, flowerMatrix });
   }
 
-  return placements;
+  let hasVaseClip = false;
+  let hasStemClip = false;
+  let hasFlowerClip = false;
+
+  for (let i = 0; i < count; i++) {
+    for (const pt of finalClouds[i]) {
+      if (pt.z >= vaseH - 1) continue;
+      const allowed = sampleVaseInnerRadius(pt.z, vaseH, neckInnerR, opts.innerProfileR) - pt.r;
+      if (Math.hypot(pt.x, pt.y) > allowed + 0.5) {
+        hasVaseClip = true;
+        break;
+      }
+    }
+    for (let j = i + 1; j < count; j++) {
+      for (const a of finalShaftClouds[i]) {
+        for (const b of finalShaftClouds[j]) {
+          if (Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) < a.r + b.r - 0.3) {
+            hasStemClip = true;
+            break;
+          }
+        }
+        if (hasStemClip) break;
+      }
+      const hDist = Math.hypot(
+        flowerCenters[j].x - flowerCenters[i].x,
+        flowerCenters[j].y - flowerCenters[i].y
+      );
+      const vDist = Math.abs(flowerCenters[j].z - flowerCenters[i].z);
+      if (hDist < flowerR * 1.65 && vDist < flowerH * 0.8) {
+        hasFlowerClip = true;
+      }
+    }
+  }
+
+  const warnings: string[] = [];
+  if (hasVaseClip) {
+    warnings.push(
+      'Stems or leaves clip through the vase wall. Make the vase neck/belly wider, shorten leaves, or reduce the number of flowers.'
+    );
+  }
+  if (hasStemClip || hasFlowerClip) {
+    warnings.push(
+      'Too many stems/flowers for this vase opening to fit without overlap. Make the vase larger or reduce Flowers in Vase.'
+    );
+  }
+
+  return {
+    placements,
+    hasClipping: warnings.length > 0,
+    warnings,
+  };
+}
+
+export function computeBouquetPlacements(
+  bouquet: BouquetParams,
+  vaseHeightOrOpts: number | BouquetPlacementOptions,
+  neckInnerRadiusArg = 24,
+  stemLengthArg = 145
+): BouquetPlacement[] {
+  const opts: BouquetPlacementOptions =
+    typeof vaseHeightOrOpts === 'number'
+      ? {
+          vaseHeightMm: vaseHeightOrOpts,
+          neckInnerRadiusMm: neckInnerRadiusArg,
+          stemLengthMm: stemLengthArg,
+        }
+      : vaseHeightOrOpts;
+  return analyzeAndComputeBouquetPlacements(bouquet, opts).placements;
 }
 
 /**
