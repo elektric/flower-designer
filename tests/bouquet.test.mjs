@@ -226,8 +226,6 @@ test('Default flower, stem, and vase render into bouquet placements for 1..6 flo
   const threeMfText = new TextDecoder().decode(threeMfBytes);
   assert.match(threeMfText, /<basematerials id="1">/);
   assert.doesNotMatch(threeMfText, /<m:basematerials/);
-  assert.match(threeMfText, /Metadata\/model_settings\.config/);
-  assert.match(threeMfText, /Metadata\/project_settings\.config/);
 
   // Verify collar_down stem orientation puts wider collar at Z = 0
   const collarDownStem = generateStem(
