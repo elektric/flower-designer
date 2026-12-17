@@ -58,6 +58,18 @@ export const App: React.FC = () => {
         if (key === 'outerOpenAngle' && typeof value === 'number' && next.innerOpenAngle > value) {
           next.innerOpenAngle = value;
         }
+        // Keep open angles within maxOverhangDeg when supportFreeLock is active
+        if (key === 'maxOverhangDeg' && typeof value === 'number' && next.supportFreeLock) {
+          const clampedMax = Math.max(15, value);
+          if (next.outerOpenAngle > clampedMax) next.outerOpenAngle = clampedMax;
+          if (next.innerOpenAngle > clampedMax) next.innerOpenAngle = clampedMax;
+        }
+        if (key === 'supportFreeLock' && value === true) {
+          const clampedMax = Math.max(15, next.maxOverhangDeg);
+          if (next.outerOpenAngle > clampedMax) next.outerOpenAngle = clampedMax;
+          if (next.innerOpenAngle > clampedMax) next.innerOpenAngle = clampedMax;
+          if (next.curlAmount > 0.35) next.curlAmount = 0.35;
+        }
         return next;
       });
       setActivePresetId(null);
@@ -93,7 +105,14 @@ export const App: React.FC = () => {
         layerCount: randInt(2, 5),
         petalsPerLayer: randInt(5, 13),
         layerCountTaper: Number(rand(0, 0.35).toFixed(2)),
-        arrangement: pick(['golden_angle', 'alternating', 'spiral']),
+        arrangement: pick([
+          'golden_angle',
+          'fibonacci_spiral',
+          'fibonacci_layers',
+          'alternating',
+          'spiral',
+        ]),
+        preventClipping: Math.random() > 0.4,
         layerTwistDeg: randInt(0, 35),
         innerScale: Number(rand(0.42, 0.72).toFixed(2)),
         layerSpacingZ: Number(rand(0.8, 2.2).toFixed(1)),
