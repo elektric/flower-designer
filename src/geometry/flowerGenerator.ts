@@ -89,34 +89,204 @@ function petalHalfWidth(
   return Math.max(minTipHalfWidth, profile * maxHalfWidth);
 }
 
+interface PlacedPetalSample {
+  azimuthRad: number;
+  points: [number, number, number][]; // sampled centerline & edge points
+  radius: number; // clearance radius per sample
+}
+
+interface PetalSpec {
+  azimuthRad: number;
+  attachRadius: number;
+  attachZ: number;
+  length: number;
+  width: number;
+  thickness: number;
+  minThickness: number;
+  tipTaperThickness: number;
+  bellyPosition: number;
+  tipSharpness: number;
+  baseWidthRatio: number;
+  openAngleDeg: number;
+  curlAmount: number;
+  cupDepth: number;
+  edgeWaveAmp: number;
+  edgeWaveFreq: number;
+  supportFreeLock: boolean;
+  maxOverhangDeg: number;
+  nu: number;
+  nv: number;
+}
+
+function angleDiffRad(a: number, b: number): number {
+  let d = (a - b) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return Math.abs(d);
+}
+
+/**
+ * Computes a lightweight 3D sample cloud for a petal spec (used for collision detection).
+ */
+function samplePetalPoints(opts: PetalSpec): [number, number, number][] {
+  const {
+    azimuthRad,
+    attachRadius,
+    attachZ,
+    length,
+    width,
+    thickness,
+    minThickness,
+    bellyPosition,
+    tipSharpness,
+    baseWidthRatio,
+    openAngleDeg,
+    curlAmount,
+    cupDepth,
+    supportFreeLock,
+    maxOverhangDeg,
+  } = opts;
+
+  const cosA = Math.cos(azimuthRad);
+  const sinA = Math.sin(azimuthRad);
+  const embedDepth = Math.min(attachRadius * 0.65, Math.max(2.4, thickness * 1.4));
+  const totalLen = length + embedDepth;
+  const steps = 7;
+  const ds = totalLen / steps;
+
+  const safeMaxAngleDeg = supportFreeLock ? Math.max(12, maxOverhangDeg - 1.5) : 84;
+  const minSafeAngleDeg = supportFreeLock ? -safeMaxAngleDeg : -36;
+  const baseAngleDeg = clamp(openAngleDeg, 4, safeMaxAngleDeg);
+
+  let r = Math.max(0.6, attachRadius - embedDepth);
+  let z = Math.max(thickness * 0.55, attachZ);
+  let prevTheta = baseAngleDeg * DEG2RAD;
+
+  const maxHalfW = Math.max(minThickness, width * 0.5);
+  const minTipHalfW = Math.max(minThickness * 0.32, 0.25);
+  const pts: [number, number, number][] = [];
+
+  for (let i = 1; i <= steps; i++) {
+    const u = i / steps;
+    const rawThetaDeg = baseAngleDeg + curlAmount * 52 * Math.pow(u, 1.35);
+    const thetaRad = clamp(rawThetaDeg, minSafeAngleDeg, safeMaxAngleDeg) * DEG2RAD;
+    const midTheta = 0.5 * (prevTheta + thetaRad);
+    r = Math.max(Math.max(1.0, thickness * 0.65), r + ds * Math.sin(midTheta));
+    z = Math.max(minThickness * 0.55, z + ds * Math.cos(midTheta));
+    prevTheta = thetaRad;
+
+    // Only sample the exposed portion of the petal (outside the embed root)
+    if (u < 0.16) continue;
+
+    const nr = -Math.cos(thetaRad);
+    const nz = Math.sin(thetaRad);
+    const halfW = petalHalfWidth(u, maxHalfW, baseWidthRatio, bellyPosition, tipSharpness, minTipHalfW);
+    const cupEnvelope = Math.sin(Math.pow(u, 0.8) * Math.PI);
+
+    for (const v of [-1.0, -0.5, 0, 0.5, 1.0]) {
+      const cupOffset = cupDepth * 0.34 * halfW * (v * v) * cupEnvelope;
+      const pr = r + cupOffset * nr;
+      const pz = Math.max(0, z + cupOffset * nz);
+      const lat = v * halfW;
+      pts.push([pr * cosA - lat * sinA, pr * sinA + lat * cosA, pz]);
+    }
+  }
+  return pts;
+}
+
+/**
+ * Measures total penetration depth of a candidate petal against already-placed petals.
+ */
+function measurePetalCollision(
+  candidatePts: [number, number, number][],
+  candidateAzimuth: number,
+  candidateRadius: number,
+  placed: PlacedPetalSample[]
+): number {
+  let totalPenetration = 0;
+  for (let p = 0; p < placed.length; p++) {
+    const other = placed[p];
+    if (angleDiffRad(candidateAzimuth, other.azimuthRad) > 1.35) continue;
+
+    const minDist = candidateRadius + other.radius;
+    const minDistSq = minDist * minDist;
+
+    for (let i = 0; i < candidatePts.length; i++) {
+      const [ax, ay, az] = candidatePts[i];
+      for (let j = 0; j < other.points.length; j++) {
+        const [bx, by, bz] = other.points[j];
+        const dx = ax - bx;
+        const dy = ay - by;
+        const dz = az - bz;
+        const dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq < minDistSq) {
+          totalPenetration += minDist - Math.sqrt(dSq);
+        }
+      }
+    }
+  }
+  return totalPenetration;
+}
+
+/**
+ * Deflects a petal's open angle, curl, and Z-lift so it nests against neighbors without clipping.
+ */
+function resolvePetalCollision(opts: PetalSpec, placed: PlacedPetalSample[]): PetalSpec {
+  if (placed.length === 0) return opts;
+
+  const sampleRadius = opts.thickness * 0.55 + 0.12;
+  const basePts = samplePetalPoints(opts);
+  const basePen = measurePetalCollision(basePts, opts.azimuthRad, sampleRadius, placed);
+  if (basePen <= 0.05) return opts;
+
+  const safeMaxAngleDeg = opts.supportFreeLock ? Math.max(12, opts.maxOverhangDeg - 1.5) : 84;
+  let bestOpts = opts;
+  let bestScore = basePen;
+
+  // Try inward deflection (more upright, always overhang-safe), Z-lift, and outward deflection
+  const angleOffsets =
+    opts.openAngleDeg < 20
+      ? [3, 6, 10, 14, -3, -6, -10]
+      : [-3, -6, -10, -14, -18, 3, 6, 10];
+  const zLifts = [0, 0.8, 1.8, 3.0];
+
+  const widthScales = [1.0, 0.82, 0.65, 0.5];
+  for (const wScale of widthScales) {
+    for (const zLift of zLifts) {
+      for (const dAng of angleOffsets) {
+        const nextAngle = clamp(opts.openAngleDeg + dAng, 4, safeMaxAngleDeg);
+        const nextCurl =
+          dAng < 0 ? clamp(opts.curlAmount - 0.08, -0.6, 0.8) : opts.curlAmount;
+        const cand: PetalSpec = {
+          ...opts,
+          width: Math.max(opts.minThickness * 2, opts.width * wScale),
+          cupDepth: wScale < 1.0 ? Math.min(0.95, opts.cupDepth + 0.12) : opts.cupDepth,
+          openAngleDeg: nextAngle,
+          curlAmount: nextCurl,
+          attachZ: opts.attachZ + zLift,
+        };
+        const pts = samplePetalPoints(cand);
+        const pen = measurePetalCollision(pts, cand.azimuthRad, sampleRadius, placed);
+        // Small penalty for deflections/narrowing so we pick the gentlest fix
+        const score = pen + Math.abs(dAng) * 0.02 + zLift * 0.08 + (1 - wScale) * 2.5;
+        if (pen <= 0.05) {
+          return cand;
+        }
+        if (score < bestScore) {
+          bestScore = score;
+          bestOpts = cand;
+        }
+      }
+    }
+  }
+
+  return bestOpts;
+}
+
 /**
  * Appends a single watertight closed-solid petal in Z-up millimeter coordinates.
  */
-function appendPetal(
-  builder: MeshBuilder,
-  opts: {
-    azimuthRad: number;
-    attachRadius: number;
-    attachZ: number;
-    length: number;
-    width: number;
-    thickness: number;
-    minThickness: number;
-    tipTaperThickness: number;
-    bellyPosition: number;
-    tipSharpness: number;
-    baseWidthRatio: number;
-    openAngleDeg: number;
-    curlAmount: number;
-    cupDepth: number;
-    edgeWaveAmp: number;
-    edgeWaveFreq: number;
-    supportFreeLock: boolean;
-    maxOverhangDeg: number;
-    nu: number;
-    nv: number;
-  }
-) {
+function appendPetal(builder: MeshBuilder, opts: PetalSpec) {
   const {
     azimuthRad,
     attachRadius,
@@ -153,8 +323,9 @@ function appendPetal(
   const spineZ = new Float64Array(nu + 1);
   const spineTheta = new Float64Array(nu + 1);
 
-  // When supportFreeLock is active, leave ~1.5° margin for thickness taper / edge rounding
+  // When supportFreeLock is active, leave ~1.5° margin for discretization & edge rounding
   const safeMaxAngleDeg = supportFreeLock ? Math.max(12, maxOverhangDeg - 1.5) : 84;
+  const minSafeAngleDeg = supportFreeLock ? -safeMaxAngleDeg : -36;
   const baseAngleDeg = clamp(openAngleDeg, 4, safeMaxAngleDeg);
 
   spineR[0] = Math.max(0.6, attachRadius - embedDepth);
@@ -165,14 +336,20 @@ function appendPetal(
     const u = i / nu;
     // Curl progresses smoothly from base to tip
     const rawThetaDeg = baseAngleDeg + curlAmount * 52 * Math.pow(u, 1.35);
-    const clampedThetaDeg = clamp(rawThetaDeg, -36, safeMaxAngleDeg);
+    const clampedThetaDeg = clamp(rawThetaDeg, minSafeAngleDeg, safeMaxAngleDeg);
     const thetaRad = clampedThetaDeg * DEG2RAD;
     const midTheta = 0.5 * (spineTheta[i - 1] + thetaRad);
 
     let nextR = spineR[i - 1] + ds * Math.sin(midTheta);
     let nextZ = spineZ[i - 1] + ds * Math.cos(midTheta);
 
-    // Never allow spine to dip below build plate safety margin
+    // Never allow spine to cross inward past center axis or dip below build plate
+    const minCenterR = Math.max(1.0, thickness * 0.65);
+    let clampedThetaRad = thetaRad;
+    if (nextR < minCenterR) {
+      nextR = minCenterR;
+      clampedThetaRad = Math.max(0, thetaRad);
+    }
     const minSafeZ = minThickness * 0.55;
     if (nextZ < minSafeZ) {
       nextZ = minSafeZ;
@@ -180,11 +357,11 @@ function appendPetal(
 
     spineR[i] = nextR;
     spineZ[i] = nextZ;
-    spineTheta[i] = thetaRad;
+    spineTheta[i] = clampedThetaRad;
   }
 
   const maxHalfW = Math.max(minThickness, width * 0.5);
-  const minTipHalfW = Math.max(minThickness * 0.55, 0.45);
+  const minTipHalfW = Math.max(minThickness * 0.32, 0.25);
 
   const topGrid: [number, number, number][][] = [];
   const botGrid: [number, number, number][][] = [];
@@ -235,11 +412,17 @@ function appendPetal(
 
       const lateral = v * halfW;
 
-      const topR = r + (cupOffset + waveOffset + halfT) * nr;
-      const topZ = Math.max(0, z + (cupOffset + waveOffset + halfT) * nz);
+      // Subtle organic apex curve at the petal tip so it closes naturally instead of a flat cut
+      const tipBlend = u > 0.78 ? Math.pow((u - 0.78) / 0.22, 1.4) : 0;
+      const apexExtend = tipBlend * minTipHalfW * 1.4 * (1 - v2);
+      const tr = Math.sin(theta);
+      const tz = Math.cos(theta);
 
-      const botR = r + (cupOffset + waveOffset - halfT) * nr;
-      const botZ = Math.max(0, z + (cupOffset + waveOffset - halfT) * nz);
+      const topR = r + (cupOffset + waveOffset + halfT) * nr + apexExtend * tr;
+      const topZ = Math.max(0, z + (cupOffset + waveOffset + halfT) * nz + apexExtend * tz);
+
+      const botR = r + (cupOffset + waveOffset - halfT) * nr + apexExtend * tr;
+      const botZ = Math.max(0, z + (cupOffset + waveOffset - halfT) * nz + apexExtend * tz);
 
       // Rotate local (r, lateral, z) around Z by azimuthRad
       topRow.push([
@@ -256,6 +439,38 @@ function appendPetal(
 
     topGrid.push(topRow);
     botGrid.push(botRow);
+  }
+
+  // Enforce strict support-free overhang slope uniformly per row so cross-sections stay smooth (no edge horns)
+  if (supportFreeLock) {
+    const tanLimit = Math.tan(Math.max(10, maxOverhangDeg - 1.5) * DEG2RAD);
+    for (let i = 1; i <= nu; i++) {
+      let rowShift = 0;
+      for (let j = 0; j <= nv; j++) {
+        const prevBot = botGrid[i - 1][j];
+        const curBot = botGrid[i][j];
+        const prevTop = topGrid[i - 1][j];
+        const curTop = topGrid[i][j];
+
+        const dHorizBot = Math.hypot(curBot[0] - prevBot[0], curBot[1] - prevBot[1]);
+        const minBotZ = prevBot[2] + dHorizBot / tanLimit;
+        if (curBot[2] + rowShift < minBotZ) {
+          rowShift = minBotZ - curBot[2];
+        }
+
+        const dHorizTop = Math.hypot(curTop[0] - prevTop[0], curTop[1] - prevTop[1]);
+        const minTopZ = prevTop[2] + dHorizTop / tanLimit;
+        if (curTop[2] + rowShift < minTopZ) {
+          rowShift = minTopZ - curTop[2];
+        }
+      }
+      if (rowShift > 0) {
+        for (let j = 0; j <= nv; j++) {
+          botGrid[i][j][2] += rowShift;
+          topGrid[i][j][2] += rowShift;
+        }
+      }
+    }
   }
 
   // 1. Top surface (+N outward) and Bottom surface (-N outward)
@@ -480,8 +695,9 @@ export function generateFlower(params: FlowerParams): GeneratedFlower {
   const centerHeight = Math.max(2, params.centerHeight * s);
 
   // Ensure receptacle top radius never creates an overhang steeper than maxOverhangDeg
+  // Smoothstep 3t^2 - 2t^3 has peak derivative 1.5 at t = 0.5, so divide by 1.5
   const maxAllowedRadGrowth = params.supportFreeLock
-    ? (baseHeight - chamfer) * Math.tan(Math.max(15, params.maxOverhangDeg - 2) * DEG2RAD)
+    ? ((baseHeight - chamfer) / 1.5) * Math.tan(Math.max(15, params.maxOverhangDeg - 2) * DEG2RAD)
     : baseHeight * 2.0;
 
   const receptacleTopRadius = Math.min(
@@ -491,7 +707,10 @@ export function generateFlower(params: FlowerParams): GeneratedFlower {
 
   // 1. Build Watertight Receptacle + Center Core (with optional recessed snap-fit socket)
   const latheProfile: [number, number][] = [];
-  const flatBaseRadius = Math.max(3, baseRadius - chamfer);
+  const maxChamferHoriz = params.supportFreeLock
+    ? chamfer * Math.tan(Math.max(15, params.maxOverhangDeg - 1.5) * DEG2RAD)
+    : chamfer;
+  const flatBaseRadius = Math.max(3, baseRadius - Math.min(chamfer, maxChamferHoriz));
   const socketMetrics = getFlowerSocketMetrics(params);
 
   if (params.snapFit && flatBaseRadius > socketMetrics.socketRadius + 1.4) {
@@ -507,7 +726,6 @@ export function generateFlower(params: FlowerParams): GeneratedFlower {
   } else {
     latheProfile.push([0, 0]); // Bottom center pole on build plate Z = 0
   }
-
   latheProfile.push([flatBaseRadius, 0]);
   if (chamfer > 0.05) {
     latheProfile.push([baseRadius, chamfer]);
@@ -544,6 +762,19 @@ export function generateFlower(params: FlowerParams): GeneratedFlower {
   appendClosedLathe(builder, latheProfile, resConfig.latheSeg);
 
   // 2. Optional Center Details: Fibonacci Seeds or Spiral Bud
+  const placedPetals: PlacedPetalSample[] = [];
+  const emitPetal = (spec: PetalSpec) => {
+    const resolved = params.preventClipping ? resolvePetalCollision(spec, placedPetals) : spec;
+    appendPetal(builder, resolved);
+    if (params.preventClipping) {
+      placedPetals.push({
+        azimuthRad: resolved.azimuthRad,
+        points: samplePetalPoints(resolved),
+        radius: resolved.thickness * 0.55 + 0.12,
+      });
+    }
+  };
+
   if (params.centerStyle === 'seeds') {
     const count = Math.round(clamp(params.seedCount, 13, 89));
     const seedFieldR = Math.min(centerRadius * 0.88, receptacleTopRadius * 0.82);
@@ -576,22 +807,22 @@ export function generateFlower(params: FlowerParams): GeneratedFlower {
     for (let b = 0; b < budPetals; b++) {
       const frac = b / budPetals;
       const az = b * GOLDEN_ANGLE_RAD;
-      const budR = Math.max(2.0, centerRadius * (0.28 + 0.35 * frac));
-      appendPetal(builder, {
+      const budR = Math.max(1.8, centerRadius * (0.18 + 0.28 * frac));
+      emitPetal({
         azimuthRad: az,
         attachRadius: budR,
-        attachZ: baseHeight + centerHeight * 0.15,
-        length: Math.max(8, params.petalLength * s * params.innerScale * (0.55 + 0.22 * frac)),
-        width: Math.max(5, params.petalWidth * s * params.innerScale * (0.55 + 0.25 * frac)),
+        attachZ: baseHeight + centerHeight * (0.12 + 0.12 * frac),
+        length: Math.max(8, params.petalLength * s * params.innerScale * (0.48 + 0.2 * frac)),
+        width: Math.max(5, params.petalWidth * s * params.innerScale * (0.48 + 0.22 * frac)),
         thickness: effectivePetalThickness,
         minThickness: minAllowedThickness,
         tipTaperThickness: params.tipTaperThickness,
         bellyPosition: 0.6,
         tipSharpness: 0.2,
         baseWidthRatio: 0.55,
-        openAngleDeg: clamp(6 + frac * 10, 5, 22),
-        curlAmount: -0.35,
-        cupDepth: 0.82,
+        openAngleDeg: clamp(8 + frac * 10, 5, 22),
+        curlAmount: -0.22,
+        cupDepth: 0.78,
         edgeWaveAmp: 0,
         edgeWaveFreq: 2,
         supportFreeLock: params.supportFreeLock,
@@ -602,58 +833,43 @@ export function generateFlower(params: FlowerParams): GeneratedFlower {
     }
   }
 
-  // 3. Build Parametric Petal Layers (from outer layer = 0 to inner layer = layerCount - 1)
+  // 3. Build Parametric Petal Layers (from outer = 0 to inner)
   const layers = Math.round(clamp(params.layerCount, 1, 6));
   const outerOpen = Math.max(params.outerOpenAngle, params.innerOpenAngle);
   const innerOpen = Math.min(params.outerOpenAngle, params.innerOpenAngle);
 
-  for (let layerIdx = 0; layerIdx < layers; layerIdx++) {
-    // t = 0 is outermost layer, t = 1 is innermost layer
-    const t = layers === 1 ? 0 : layerIdx / (layers - 1);
+  const outerAttachR = Math.max(baseRadius * 0.65, receptacleTopRadius * 0.92);
+  const minInnerAttachR =
+    params.centerStyle === 'spiral_bud'
+      ? Math.max(effectivePetalThickness * 1.6, centerRadius * 0.52)
+      : effectivePetalThickness * 1.4;
+  const innerAttachR = Math.max(
+    minInnerAttachR,
+    Math.min(centerRadius * 0.72, outerAttachR * 0.58)
+  );
 
-    // Taper petal count on inner layers if requested
-    const rawCount = params.petalsPerLayer * (1 - params.layerCountTaper * t);
-    const petalCount = Math.max(3, Math.round(rawCount));
-
-    const layerScale = lerp(1.0, params.innerScale, t);
-    const pLength = params.petalLength * s * layerScale;
-    const pWidth = params.petalWidth * s * lerp(1.0, Math.max(0.5, params.innerScale), t);
-
-    // Opening angle transitions smoothly from outerOpenAngle to innerOpenAngle
-    const pOpenAngle = lerp(outerOpen, innerOpen, t);
-    // Inner layers curl slightly more inward so they nest cleanly without colliding awkwardly
-    const pCurl = lerp(params.curlAmount, Math.min(params.curlAmount, -0.15), t * 0.55);
-
-    // Attachment radius sits on the outer shoulder of the receptacle, stepping inward per layer
-    const outerAttachR = Math.max(baseRadius * 0.65, receptacleTopRadius * 0.92);
-    const innerAttachR = Math.max(
-      effectivePetalThickness * 1.4,
-      Math.min(centerRadius * 0.68, outerAttachR * 0.55)
+  if (params.arrangement === 'fibonacci_spiral') {
+    // Continuous Fibonacci / Vogel phyllotaxis spiral from outer to inner
+    const totalPetals = Math.max(
+      5,
+      Math.round(layers * params.petalsPerLayer * (1 - params.layerCountTaper * 0.35))
     );
-    const attachRadius = lerp(outerAttachR, innerAttachR, t);
+    for (let k = 0; k < totalPetals; k++) {
+      const t = totalPetals === 1 ? 0 : k / (totalPetals - 1);
+      const layerScale = lerp(1.0, params.innerScale, t);
+      const pLength = params.petalLength * s * layerScale;
+      const pWidth = params.petalWidth * s * lerp(1.0, Math.max(0.5, params.innerScale), t);
+      const pOpenAngle = lerp(outerOpen, innerOpen, t);
+      const pCurl = lerp(params.curlAmount, Math.min(params.curlAmount, -0.15), t * 0.55);
+      const attachRadius = lerp(outerAttachR, innerAttachR, t);
+      const attachZ = Math.max(
+        chamfer + effectivePetalThickness * 0.6,
+        baseHeight * 0.58 + t * Math.max(0, layers - 1) * params.layerSpacingZ * s
+      );
+      const azimuthRad =
+        k * GOLDEN_ANGLE_RAD + t * Math.max(1, layers - 1) * params.layerTwistDeg * DEG2RAD;
 
-    // Slight vertical stagger so inner layers sit comfortably above outer roots
-    const attachZ = Math.max(
-      chamfer + effectivePetalThickness * 0.6,
-      baseHeight * 0.58 + layerIdx * params.layerSpacingZ * s
-    );
-
-    // Layer angular offset based on arrangement mode
-    let layerAngleOffset = 0;
-    if (params.arrangement === 'golden_angle') {
-      layerAngleOffset = layerIdx * GOLDEN_ANGLE_RAD + layerIdx * params.layerTwistDeg * DEG2RAD;
-    } else if (params.arrangement === 'alternating') {
-      layerAngleOffset =
-        (layerIdx % 2 === 1 ? Math.PI / petalCount : 0) + layerIdx * params.layerTwistDeg * DEG2RAD;
-    } else {
-      // spiral
-      layerAngleOffset =
-        layerIdx * ((Math.PI * 2) / (petalCount * 2.5)) + layerIdx * params.layerTwistDeg * DEG2RAD;
-    }
-
-    for (let p = 0; p < petalCount; p++) {
-      const azimuthRad = layerAngleOffset + (p / petalCount) * Math.PI * 2;
-      appendPetal(builder, {
+      emitPetal({
         azimuthRad,
         attachRadius,
         attachZ,
@@ -675,6 +891,93 @@ export function generateFlower(params: FlowerParams): GeneratedFlower {
         nu: resConfig.nu,
         nv: resConfig.nv,
       });
+    }
+  } else {
+    // Discrete concentric layers (including Fibonacci-number layer counts)
+    const fibSeq = [3, 5, 8, 13, 21, 34];
+    let outerFibIdx = 0;
+    if (params.arrangement === 'fibonacci_layers') {
+      let bestDist = Infinity;
+      for (let i = 0; i < fibSeq.length; i++) {
+        const d = Math.abs(fibSeq[i] - params.petalsPerLayer);
+        if (d < bestDist) {
+          bestDist = d;
+          outerFibIdx = i;
+        }
+      }
+    }
+
+    for (let layerIdx = 0; layerIdx < layers; layerIdx++) {
+      // t = 0 is outermost layer, t = 1 is innermost layer
+      const t = layers === 1 ? 0 : layerIdx / (layers - 1);
+
+      let petalCount: number;
+      if (params.arrangement === 'fibonacci_layers') {
+        const stepDir = params.layerCountTaper < 0 ? 0 : 1;
+        const idx = Math.max(0, outerFibIdx - layerIdx * stepDir);
+        petalCount = fibSeq[idx];
+      } else {
+        const rawCount = params.petalsPerLayer * (1 - params.layerCountTaper * t);
+        petalCount = Math.max(3, Math.round(rawCount));
+      }
+
+      const layerScale = lerp(1.0, params.innerScale, t);
+      const pLength = params.petalLength * s * layerScale;
+      const pWidth = params.petalWidth * s * lerp(1.0, Math.max(0.5, params.innerScale), t);
+
+      // Opening angle transitions smoothly from outerOpenAngle to innerOpenAngle
+      const pOpenAngle = lerp(outerOpen, innerOpen, t);
+      // Inner layers curl slightly more inward so they nest cleanly without colliding awkwardly
+      const pCurl = lerp(params.curlAmount, Math.min(params.curlAmount, -0.15), t * 0.55);
+
+      const attachRadius = lerp(outerAttachR, innerAttachR, t);
+
+      // Slight vertical stagger so inner layers sit comfortably above outer roots
+      const attachZ = Math.max(
+        chamfer + effectivePetalThickness * 0.6,
+        baseHeight * 0.58 + layerIdx * params.layerSpacingZ * s
+      );
+
+      // Layer angular offset based on arrangement mode
+      let layerAngleOffset = 0;
+      if (params.arrangement === 'golden_angle' || params.arrangement === 'fibonacci_layers') {
+        layerAngleOffset = layerIdx * GOLDEN_ANGLE_RAD + layerIdx * params.layerTwistDeg * DEG2RAD;
+      } else if (params.arrangement === 'alternating') {
+        layerAngleOffset =
+          (layerIdx % 2 === 1 ? Math.PI / petalCount : 0) +
+          layerIdx * params.layerTwistDeg * DEG2RAD;
+      } else {
+        // spiral
+        layerAngleOffset =
+          layerIdx * ((Math.PI * 2) / (petalCount * 2.5)) +
+          layerIdx * params.layerTwistDeg * DEG2RAD;
+      }
+
+      for (let p = 0; p < petalCount; p++) {
+        const azimuthRad = layerAngleOffset + (p / petalCount) * Math.PI * 2;
+        emitPetal({
+          azimuthRad,
+          attachRadius,
+          attachZ,
+          length: pLength,
+          width: pWidth,
+          thickness: effectivePetalThickness,
+          minThickness: minAllowedThickness,
+          tipTaperThickness: params.tipTaperThickness,
+          bellyPosition: params.bellyPosition,
+          tipSharpness: params.tipSharpness,
+          baseWidthRatio: params.baseWidthRatio,
+          openAngleDeg: pOpenAngle,
+          curlAmount: pCurl,
+          cupDepth: params.cupDepth,
+          edgeWaveAmp: params.edgeWaveAmp * s * lerp(1.0, 0.5, t),
+          edgeWaveFreq: params.edgeWaveFreq,
+          supportFreeLock: params.supportFreeLock,
+          maxOverhangDeg: params.maxOverhangDeg,
+          nu: resConfig.nu,
+          nv: resConfig.nv,
+        });
+      }
     }
   }
 

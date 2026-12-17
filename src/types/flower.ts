@@ -1,6 +1,11 @@
 export type NozzleDiameter = 0.2 | 0.4 | 0.6 | 0.8;
 export type CenterStyle = 'dome' | 'seeds' | 'spiral_bud' | 'minimal';
-export type ArrangementMode = 'golden_angle' | 'alternating' | 'spiral';
+export type ArrangementMode =
+  | 'golden_angle'
+  | 'fibonacci_spiral'
+  | 'fibonacci_layers'
+  | 'alternating'
+  | 'spiral';
 export type MeshResolution = 'draft' | 'standard' | 'high' | 'ultra_high';
 
 export interface FlowerParams {
@@ -29,6 +34,7 @@ export interface FlowerParams {
   layerTwistDeg: number; // 0..90
   innerScale: number; // 0.35..0.95
   layerSpacingZ: number; // 0..4 mm
+  preventClipping: boolean;
 
   // Petal Shape & Curvature
   petalLength: number; // mm
