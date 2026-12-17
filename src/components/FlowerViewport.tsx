@@ -13,6 +13,39 @@ interface FlowerViewportProps {
   autoRotate: boolean;
   showBuildPlate: boolean;
   cameraRequest: { preset: CameraPreset; seq: number } | null;
+  designerKey?: string;
+}
+
+function fitCameraToGeometry(
+  camera: THREE.PerspectiveCamera,
+  controls: OrbitControls,
+  geo: THREE.BufferGeometry,
+  preset: CameraPreset = 'iso'
+) {
+  geo.computeBoundingBox();
+  const bbox = geo.boundingBox;
+  // CAD geometry is Z-up; rotated -90° around X -> Y-up in Three.js
+  const spanX = bbox ? bbox.max.x - bbox.min.x : 60;
+  const spanY = bbox ? bbox.max.z - bbox.min.z : 40;
+  const spanZ = bbox ? bbox.max.y - bbox.min.y : 60;
+  const maxSpan = Math.max(spanX, spanY, spanZ, 30);
+  const dist = Math.max(75, maxSpan * 1.65);
+  const midY = bbox ? (bbox.min.z + bbox.max.z) * 0.5 : 18;
+
+  if (preset === 'bottom') {
+    controls.target.set(0, Math.min(8, midY * 0.35), 0);
+    camera.position.set(0, -dist * 0.9, dist * 0.28);
+  } else if (preset === 'front') {
+    controls.target.set(0, midY, 0);
+    camera.position.set(0, midY + dist * 0.08, dist * 1.12);
+  } else if (preset === 'top') {
+    controls.target.set(0, midY, 0);
+    camera.position.set(0, midY + dist * 1.2, 0.01);
+  } else {
+    controls.target.set(0, midY, 0);
+    camera.position.set(dist * 0.68, midY + dist * 0.52, dist * 0.78);
+  }
+  controls.update();
 }
 
 export const FlowerViewport: React.FC<FlowerViewportProps> = ({
@@ -23,6 +56,7 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
   autoRotate,
   showBuildPlate,
   cameraRequest,
+  designerKey = 'default',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -34,6 +68,8 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
   const shadedMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const overhangMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const autoRotateRef = useRef(autoRotate);
+  const geometryRef = useRef(geometry);
+  geometryRef.current = geometry;
 
   useEffect(() => {
     autoRotateRef.current = autoRotate;
@@ -74,11 +110,11 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
     controls.minDistance = 24;
-    controls.maxDistance = 320;
+    controls.maxDistance = 900;
     controls.target.set(0, 18, 0);
     controls.autoRotate = autoRotateRef.current;
     controls.autoRotateSpeed = 1.1;
-    controls.update();
+    fitCameraToGeometry(camera, controls, geometryRef.current, 'iso');
     controlsRef.current = controls;
 
     // Studio lighting rig
@@ -114,6 +150,8 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
       color: '#1b1f26',
       roughness: 0.88,
       metalness: 0.12,
+      transparent: true,
+      opacity: 1,
     });
     const plateMesh = new THREE.Mesh(new THREE.BoxGeometry(220, 2, 220), plateMat);
     plateMesh.position.y = -1.05;
@@ -200,6 +238,11 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
     const animate = () => {
       rafId = requestAnimationFrame(animate);
       controls.update();
+      // Make build plate transparent when viewing from below so bottom sockets are visible
+      const fromBelow = camera.position.y < -0.5;
+      plateMat.opacity = fromBelow ? 0.08 : 1;
+      plateMat.depthWrite = !fromBelow;
+      shadowPlane.visible = !fromBelow;
       renderer.render(scene, camera);
     };
     animate();
@@ -260,36 +303,23 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
     }
   }, [showBuildPlate]);
 
-  // Handle camera preset requests
+  // Re-fit camera only when switching between designers (not when editing sliders)
+  useEffect(() => {
+    if (cameraRef.current && controlsRef.current) {
+      fitCameraToGeometry(cameraRef.current, controlsRef.current, geometryRef.current, 'iso');
+    }
+  }, [designerKey]);
+
+  // Handle camera preset requests (does not re-run when geometry changes)
   useEffect(() => {
     if (!cameraRequest || !cameraRef.current || !controlsRef.current) return;
-    const cam = cameraRef.current;
-    const ctrl = controlsRef.current;
-
-    const bbox = geometry.boundingBox;
-    const height = bbox ? bbox.max.z - bbox.min.z : 36;
-    const span = bbox ? Math.max(bbox.max.x - bbox.min.x, bbox.max.y - bbox.min.y) : 65;
-    const dist = Math.max(70, span * 1.45 + height * 0.5);
-    const midY = height * 0.48;
-
-    ctrl.target.set(0, midY, 0);
-    switch (cameraRequest.preset) {
-      case 'iso':
-        cam.position.set(dist * 0.65, midY + dist * 0.52, dist * 0.72);
-        break;
-      case 'front':
-        cam.position.set(0, midY + 4, dist * 1.05);
-        break;
-      case 'top':
-        cam.position.set(0, dist * 1.18, 0.01);
-        break;
-      case 'bottom':
-        ctrl.target.set(0, 2, 0);
-        cam.position.set(0, -dist * 0.9, 18);
-        break;
-    }
-    ctrl.update();
-  }, [cameraRequest, geometry]);
+    fitCameraToGeometry(
+      cameraRef.current,
+      controlsRef.current,
+      geometryRef.current,
+      cameraRequest.preset
+    );
+  }, [cameraRequest]);
 
   return <div ref={containerRef} className="viewport-canvas-host" />;
 };

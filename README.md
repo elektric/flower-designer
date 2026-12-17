@@ -1,40 +1,56 @@
-# FloraCAD — Parametric 3D-Printable Flower Designer
+# FloraCAD — Parametric 3D-Printable Flower, Stem & Vase Studio
 
-FloraCAD is an interactive, browser-based parametric CAD studio for designing **3D-printable flower heads**. Built with React, TypeScript, and Three.js, it lets you sculpt layered floral geometry in real time while automatically tracking FDM printability constraints—such as overhang angles, minimum wall thickness, and bed contact area—and exporting ready-to-slice **Binary STL** files.
+FloraCAD is an interactive, browser-based parametric CAD studio for designing **3D-printable flowers, stems, vases, and full bouquets**. Built with React, TypeScript, and Three.js, it lets you sculpt each component in real time while automatically tracking FDM printability constraints—such as overhang angles, minimum wall thickness, and bed contact area—and exporting ready-to-slice **Binary STL** files individually or as a single combined plate.
 
-![FloraCAD Studio — Lotus Bloom Preset](docs/screenshots/lotus-bloom.png)
+![FloraCAD Studio — Bouquet Preview](docs/screenshots/bouquet-preview.png)
 
 ## Screenshots
 
-| Geometric Dahlia Preset (PLA Shaded) | Overhang Inspection Heatmap |
+| Studio Home Page | Stem Designer (Leaves, Thorns & Snap Socket) |
 | --- | --- |
-| ![Geometric Dahlia Preset](docs/screenshots/geometric-dahlia.png) | ![Overhang Inspection Mode](docs/screenshots/overhang-inspection.png) |
+| ![FloraCAD Home Page](docs/screenshots/home-page.png) | ![Stem Designer](docs/screenshots/stem-designer.png) |
+
+| Vase Designer (Sculpted & Spiral Ribs) | Overhang Inspection Heatmap |
+| --- | --- |
+| ![Vase Designer](docs/screenshots/vase-designer.png) | ![Overhang Inspection Mode](docs/screenshots/overhang-inspection.png) |
 
 ## Features
 
-- **Parametric Floral Geometry**
+- **Home Page & Guided Flow**
+  - Launch directly into **Flower Designer**, **Stem Designer**, **Vase Designer**, or **Bouquet & Export**, or start the **Guided Flow** (`Flower → Stem → Vase → Bouquet`) with session state shared across every step.
+- **Flower Designer**
   - Configure layer count, petals per layer, radial taper, inner/outer opening angles, and vertical spacing.
-  - Choose between **Golden Angle (phyllotaxis)**, **Alternating**, and **Spiral** petal arrangements.
+  - Choose between **Golden Angle (137.5°)**, **Alternating**, and **Spiral** petal arrangements.
   - Fine-tune petal length, width, thickness, tip taper, belly position, tip sharpness, cupping, curl, and organic edge waves.
   - Select center core styles: **Fibonacci Seeds**, **Spiral Bud**, **Dome**, or **Minimal**.
-- **Built-In Presets & Exploration**
-  - Start from 6 curated, print-tested presets: *Lotus Bloom*, *Spiral Rose*, *Geometric Dahlia*, *Sculptural Tulip*, *Ceramic Camellia*, and *Sunburst Daisy*.
-  - Use **Randomize** to generate new 3D-printable variations within your current print constraints.
-- **FDM Printability Intelligence**
-  - Configure nozzle diameter (`0.2`, `0.4`, `0.6`, or `0.8 mm`), elephant's-foot chamfer, and an optional **Support-Free Lock** tied to your max overhang angle.
-  - Live **Printability HUD** reports bounding dimensions (mm), triangle count, maximum overhang angle, thickness safety, base contact area, volume, and estimated PLA filament weight.
-  - Toggle between **PLA Filament Shaded** view (with filament color swatches) and an **Overhang Inspection** heatmap.
-- **Interactive 3D Viewport**
-  - Orbit, zoom, and jump to **Iso**, **Side**, **Top**, and **Base** camera presets.
-  - Toggle wireframe overlay, auto-rotate, and a 220 mm reference build plate.
-- **Slicer-Ready STL Export**
-  - One-click **Export Binary STL** outputs a Z-up, millimeter-scale mesh compatible with PrusaSlicer, Bambu Studio, OrcaSlicer, and Cura.
+  - Toggle **Snap-Fit Base Socket** (with configurable clearance) to carve a support-free conical socket into the flower's bottom.
+  - Start from 6 curated presets (*Lotus Bloom*, *Spiral Rose*, *Geometric Dahlia*, *Sculptural Tulip*, *Ceramic Camellia*, *Sunburst Daisy*) or use **Randomize**.
+- **Stem Designer**
+  - Auto-matches the top collar diameter to your current flower's base (`Match Flower Base`), with a matching **female snap-fit socket** on top.
+  - Customize length, shaft diameter, organic curve, **leaves** (count, arrangement, dimensions, angle, curl), and **thorns** (count, size, sharpness).
+  - Switch between **Upright** and **Flat on Bed** print orientations.
+  - Includes 4 stem presets (*Thorny Rose Stem*, *Smooth Tulip Stem*, *Sturdy Stalk*, *Clean Minimal Stem*).
+- **Vase Designer**
+  - Sculpt vase height, base, belly, neck, rim flare, and wall thickness.
+  - Toggle **Spiral Vase Mode** (solid outer shell for slicer *Spiralize Outer Contour*) vs. watertight thick-walled hollow vessels.
+  - Choose from 5 surface styles: **Smooth**, **Spiral Ribs**, **Wavy**, **Voronoi**, and **Draw Shape** (interactive freehand closed-loop sketch pad with a **Pop Out** 420×420 canvas and quick-starter shapes).
+  - Enable **Smooth Remesh** (1-to-4 subdivision + Taubin smoothing) to soften sharp edges and facets.
+  - Includes 5 vase presets (*Twisted Fluted*, *Classic Amphora*, *Organic Ripple*, *Voronoi Cellular*, *Spiral Bud Vase*).
+- **Separate Printable Snap Pin**
+  - Generates a double-ended split-prong snap pin laid flat on `Z = 0` so PLA layer lines run lengthwise for strength and flexibility.
+- **Bouquet Preview (1–6 Flowers) & Multi-Part STL Export**
+  - Preview **1 to 6** of your designed flowers & stems arranged inside your vase with spread and height-variation controls.
+  - Export **Flower**, **Stem**, **Vase**, or **Snap Pin** STLs individually, or export a single combined STL in **Print Plate (Z=0)** or **Assembled 3D** layout.
+- **FDM Printability Intelligence & Viewport**
+  - Configure nozzle diameter (`0.2`–`0.8 mm`), elephant's-foot chamfer, **Support-Free Overhang Lock**, and mesh resolution (**Draft**, **Standard**, **High**, and **Ultra High**).
+  - Live **Printability HUD** reports dimensions, triangle count, max overhang angle, wall safety, base contact area, volume, and estimated PLA weight.
+  - Build plate automatically turns transparent when viewing from underneath (`Base` camera preset or orbiting below `Z = 0`).
 
 ## Getting Started
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) (v18 or newer recommended)
+- [Node.js](https://nodejs.org/) (v24 or newer recommended)
 - npm (included with Node.js)
 
 ### Run Locally
@@ -67,6 +83,7 @@ FloraCAD is an interactive, browser-based parametric CAD studio for designing **
 | `npm run dev` | Start the Vite development server with hot module replacement |
 | `npm run build` | Type-check with TypeScript and build the production bundle into `dist/` |
 | `npm run preview` | Preview the production build locally |
+| `npm test` | Run geometry, viewport, and bouquet composition regression tests |
 
 ## Tech Stack
 
@@ -79,15 +96,31 @@ FloraCAD is an interactive, browser-based parametric CAD studio for designing **
 ```text
 src/
 ├── components/
-│   ├── ControlPanel.tsx     # Preset selector and parametric sliders
-│   ├── FlowerViewport.tsx   # Three.js scene, lighting, build plate, camera controls
-│   └── PrintabilityHUD.tsx  # Live printability metrics and warnings
+│   ├── BouquetControlPanel.tsx # Bouquet count/spread & individual/combined STL export
+│   ├── BouquetViewport.tsx     # Multi-part 3D bouquet scene
+│   ├── ControlPanel.tsx        # Flower preset selector and parametric sliders
+│   ├── FlowerViewport.tsx      # Single-part 3D scene, build plate, camera controls
+│   ├── HomePage.tsx            # Studio landing page & guided flow launcher
+│   ├── PrintabilityHUD.tsx     # Live printability metrics and warnings
+│   ├── StemControlPanel.tsx    # Stem, leaf, thorn & print orientation controls
+│   ├── VaseControlPanel.tsx    # Vase silhouette, texture & remesh controls
+│   └── VaseSketchPad.tsx       # Inline & pop-out closed-loop drawing pad
 ├── geometry/
-│   ├── flowerGenerator.ts   # Procedural flower mesh generator & printability analyzer
-│   └── stlExporter.ts       # Z-up millimeter Binary STL serializer & downloader
+│   ├── bouquetComposer.ts      # 1–6 flower placement & Print Plate / Assembled merger
+│   ├── flowerGenerator.ts      # Procedural flower mesh & snap-socket generator
+│   ├── meshUtils.ts            # Shared MeshBuilder & printability analyzer
+│   ├── pinGenerator.ts         # Separate flat-printable split-prong snap pin
+│   ├── stemGenerator.ts        # Procedural stem, leaves, thorns & female socket
+│   ├── stlExporter.ts          # Z-up millimeter Binary STL serializer & downloader
+│   └── vaseGenerator.ts        # Procedural vase, Voronoi, Draw Shape & Taubin remesh
 ├── presets/
-│   └── flowerPresets.ts     # Curated flower presets and filament color swatches
+│   ├── flowerPresets.ts        # Curated flower presets and filament swatches
+│   ├── stemPresets.ts          # Curated stem presets
+│   └── vasePresets.ts          # Curated vase presets
 ├── types/
-│   └── flower.ts            # TypeScript interfaces for parameters & printability reports
-└── App.tsx                  # Main studio workspace and state management
+│   ├── flower.ts               # Flower & printability interfaces
+│   ├── stem.ts                 # Stem parameters & presets
+│   ├── studio.ts               # Studio navigation, bouquet & export types
+│   └── vase.ts                 # Vase parameters & presets
+└── App.tsx                     # Shared studio state, guided flow & workspace
 ```
