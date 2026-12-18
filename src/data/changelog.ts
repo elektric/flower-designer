@@ -6,9 +6,21 @@ export interface ReleaseEntry {
   fixes: string[];
 }
 
-export const APP_VERSION = 'v1.5.0';
+export const APP_VERSION = 'v1.5.1';
 
 export const RELEASE_NOTES: ReleaseEntry[] = [
+  {
+    version: 'v1.5.1',
+    date: '2026-12-18',
+    title: 'Camera Auto-Fit Fix, Unified Scrollbars & New Vase Presets',
+    features: [
+      'Added 4 new classic vase presets: Modern Cylinder, Hourglass, Ginger Jar, and Trumpet Vase.',
+      'Unified scrollbars across the entire app to match the thin amber Botanical Presets scrollbar style.',
+    ],
+    fixes: [
+      'Fixed Flower and Stem designers loading overly zoomed in and aimed at the base when waiting for Web Worker geometry; camera now waits for non-empty bounds and centers at half the object height.',
+    ],
+  },
   {
     version: 'v1.5.0',
     date: '2026-12-17',
