@@ -6,9 +6,29 @@ export interface ReleaseEntry {
   fixes: string[];
 }
 
-export const APP_VERSION = 'v1.4.0';
+export const APP_VERSION = 'v1.5.0';
 
 export const RELEASE_NOTES: ReleaseEntry[] = [
+  {
+    version: 'v1.5.0',
+    date: '2026-12-17',
+    title: 'Web Worker Geometry, 2D Print Plate Packing, Undo/Redo & Polish',
+    features: [
+      'Offloaded flower, stem, vase, and snap-pin generation to a background Web Worker with latest-wins cancellation and lazy per-view computation.',
+      'Upgraded Print Plate (Z=0) layout to 2D shelf bin-packing with optional 90° part rotation and exact post-rotation bounding-box centering.',
+      'Added bounded Undo/Redo history (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl+Y), camera hotkeys (1–4), and clickable direct numeric input on all sliders.',
+      'Added DEFLATE compression for multi-color .3MF exports and compact v2 share links, plus responsive tablet/mobile CSS layouts and modal focus trapping.',
+      'Unified Three.js viewports with on-demand rendering, ViewportErrorBoundary, real boundary-edge watertight verification, and Vite chunk splitting.',
+      'Migrated test suite to Vitest (43 tests across presets, bouquet solver, exporters, meshUtils, and storage) and added PR CI workflow.',
+    ],
+    fixes: [
+      'Fixed ultra_high pin tessellation typo (960 -> 96 radial segments) and calibrated ultra_high mesh densities across all generators.',
+      'Fixed BouquetViewport shadow camera frustum, shared material disposal leaks, and redundant build-plate texture rebuilds.',
+      'Fixed App.tsx share-link customFlowers stale closure, toast timer race, and debounced localStorage auto-save.',
+      'Fixed incomplete NaN coordinate checks, preserved internal-triangle flags during vase Smooth Remesh, and added complete XML escaping in .3MF exports.',
+      'Updated page title, meta description, SVG favicon, and README mesh resolution docs.',
+    ],
+  },
   {
     version: 'v1.4.0',
     date: '2026-12-17',

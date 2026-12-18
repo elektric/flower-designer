@@ -46,7 +46,7 @@ FloraCAD is an interactive, browser-based parametric CAD studio for designing **
   - **Mix & Match Flowers** lets each of the 1–6 slots use a different built-in preset, saved custom flower, and PLA filament color.
   - Toggle between **Assembled Vase** and **Print Plate (Z=0)** 3D preview, choose your **Printer Bed Size** (`180`, `220`, `256`, or `300 mm`) with overflow warnings, and export **Multi-Color `.3MF`** (requires Bambu Studio 2.9.x or higher, PrusaSlicer, or OrcaSlicer), **Combined Binary STL**, or individual STLs.
 - **FDM Printability Intelligence & 3D Guides**
-  - Configure nozzle diameter (`0.2`–`0.8 mm`), elephant's-foot chamfer, **Support-Free Overhang Lock**, and mesh resolution (**Draft**, **Standard**, **High**, **Ultra High**).
+  - Configure nozzle diameter (`0.2`–`0.8 mm`), elephant's-foot chamfer, **Support-Free Overhang Lock**, and mesh resolution (**Standard**, **High**, **Ultra High**).
   - All viewports include a **3D Vertical Height Ruler**, **Build Plate Width/Length Markings**, transparent build plate when viewing from underneath, and **Iso / Side / Top / Base** camera presets.
 
 ## Getting Started

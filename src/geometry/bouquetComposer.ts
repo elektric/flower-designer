@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BouquetParams } from '../types/studio';
-import { StemCollisionPoint } from './stemGenerator';
+import { evalStemCenterX, StemCollisionPoint } from './stemGenerator';
 import { clamp, DEG2RAD, GOLDEN_ANGLE_RAD } from './meshUtils';
 
 export interface BouquetPlacement {
@@ -52,11 +52,19 @@ interface StemPose {
   extraZ: number;
 }
 
+const _scratchStemMat = new THREE.Matrix4();
+const _scratchTransMat = new THREE.Matrix4();
+const _scratchRotZMat = new THREE.Matrix4();
+const _scratchRotYMat = new THREE.Matrix4();
+const _scratchRotSpinMat = new THREE.Matrix4();
+const _scratchVec = new THREE.Vector3();
+
 function buildStemMatrix(
   pose: StemPose,
   vaseHeightMm: number,
   stemLengthMm: number,
-  flowerRadiusMm: number
+  flowerRadiusMm: number,
+  outMatrix: THREE.Matrix4 = new THREE.Matrix4()
 ): {
   stemMatrix: THREE.Matrix4;
   baseX: number;
@@ -89,24 +97,23 @@ function buildStemMatrix(
   const baseX = baseR * cosA - pose.tangentOffset * sinA;
   const baseY = baseR * sinA + pose.tangentOffset * cosA;
 
-  const stemMatrix = new THREE.Matrix4();
-  const trans = new THREE.Matrix4().makeTranslation(baseX, baseY, baseZ);
-  const rotZ = new THREE.Matrix4().makeRotationZ(pose.az);
-  const rotY = new THREE.Matrix4().makeRotationY(pose.tiltRad);
-  const rotSpin = new THREE.Matrix4().makeRotationZ(pose.spin);
-  stemMatrix.multiply(trans).multiply(rotZ).multiply(rotY).multiply(rotSpin);
+  outMatrix
+    .identity()
+    .multiply(_scratchTransMat.makeTranslation(baseX, baseY, baseZ))
+    .multiply(_scratchRotZMat.makeRotationZ(pose.az))
+    .multiply(_scratchRotYMat.makeRotationY(pose.tiltRad))
+    .multiply(_scratchRotSpinMat.makeRotationZ(pose.spin));
 
-  return { stemMatrix, baseX, baseY, baseZ, cosA, sinA, cosT, sinT, topZ };
+  return { stemMatrix: outMatrix, baseX, baseY, baseZ, cosA, sinA, cosT, sinT, topZ };
 }
 
 function transformSamples(
   samples: StemCollisionPoint[],
   mat: THREE.Matrix4
 ): { x: number; y: number; z: number; r: number }[] {
-  const v = new THREE.Vector3();
   return samples.map((s) => {
-    v.set(s.x, s.y, s.z).applyMatrix4(mat);
-    return { x: v.x, y: v.y, z: v.z, r: s.r };
+    _scratchVec.set(s.x, s.y, s.z).applyMatrix4(mat);
+    return { x: _scratchVec.x, y: _scratchVec.y, z: _scratchVec.z, r: s.r };
   });
 }
 
@@ -114,10 +121,8 @@ function defaultShaftSamples(stemLen: number, stemR: number, stemCurve: number):
   const pts: StemCollisionPoint[] = [];
   for (let i = 0; i <= 8; i++) {
     const t = i / 8;
-    const curveT = clamp((t - 0.05) / 0.9, 0, 1);
-    const sCurve = Math.sin(curveT * Math.PI);
     pts.push({
-      x: stemCurve * stemLen * 0.14 * sCurve * sCurve,
+      x: evalStemCenterX(t, stemLen, stemCurve),
       y: 0,
       z: t * stemLen,
       r: stemR,
@@ -177,9 +182,10 @@ export function analyzeAndComputeBouquetPlacements(
     const tangentOffset = isCenter
       ? 0
       : Math.min(maxNeckR * 0.45, Math.max(stemR * 1.65, 5.5));
+    const hi = slotHeights[i];
     const extraZ = isCenter
-      ? Math.min(vaseH * 0.22, flowerH * (0.45 + 0.3 * bouquet.heightVariation))
-      : (ringIdx % 2) * Math.min(vaseH * 0.14, flowerH * 0.22 * bouquet.heightVariation);
+      ? Math.min(vaseH * 0.22, hi * (0.45 + 0.3 * bouquet.heightVariation))
+      : (ringIdx % 2) * Math.min(vaseH * 0.14, hi * 0.22 * bouquet.heightVariation);
 
     poses.push({
       az,
@@ -201,7 +207,7 @@ export function analyzeAndComputeBouquetPlacements(
     let bestPen = Infinity;
     for (let k = 0; k < 12; k++) {
       const candSpin = (k / 12) * Math.PI * 2;
-      const tf = buildStemMatrix({ ...poses[i], spin: candSpin }, vaseH, stemLen, flowerR);
+      const tf = buildStemMatrix({ ...poses[i], spin: candSpin }, vaseH, stemLen, slotRadii[i], _scratchStemMat);
       const pts = transformSamples(localSamples, tf.stemMatrix);
       let pen = 0;
       for (const pt of pts) {
@@ -234,13 +240,12 @@ export function analyzeAndComputeBouquetPlacements(
         const reqHorizDist = (ri + rj) * overlapFactor;
         const reqVertDist = (hi + hj) * vertFactor;
 
-        const ti = buildStemMatrix(poses[i], vaseH, stemLen, ri);
-        const tj = buildStemMatrix(poses[j], vaseH, stemLen, rj);
-
+        const ti = buildStemMatrix(poses[i], vaseH, stemLen, ri, _scratchStemMat);
         const ciX = ti.baseX + (stemLen + hi * 0.42) * ti.sinT * ti.cosA;
         const ciY = ti.baseY + (stemLen + hi * 0.42) * ti.sinT * ti.sinA;
         const ciZ = ti.baseZ + (stemLen + hi * 0.42) * ti.cosT;
 
+        const tj = buildStemMatrix(poses[j], vaseH, stemLen, rj, _scratchStemMat);
         const cjX = tj.baseX + (stemLen + hj * 0.42) * tj.sinT * tj.cosA;
         const cjY = tj.baseY + (stemLen + hj * 0.42) * tj.sinT * tj.sinA;
         const cjZ = tj.baseZ + (stemLen + hj * 0.42) * tj.cosT;
@@ -280,8 +285,8 @@ export function analyzeAndComputeBouquetPlacements(
     }
 
     // (b) Separate colliding stem shafts (maintaining a consistent spiral-bundle tangent)
-    const shaftClouds = poses.map((p) => {
-      const tf = buildStemMatrix(p, vaseH, stemLen, flowerR);
+    const shaftClouds = poses.map((p, i) => {
+      const tf = buildStemMatrix(p, vaseH, stemLen, slotRadii[i], _scratchStemMat);
       return transformSamples(shaftOnly, tf.stemMatrix);
     });
 
@@ -325,8 +330,9 @@ export function analyzeAndComputeBouquetPlacements(
     // (c) Enforce stem + leaf containment inside the vase's inner wall
     for (let i = 0; i < count; i++) {
       const p = poses[i];
+      const ri = slotRadii[i];
       for (let pass = 0; pass < 5; pass++) {
-        const tf = buildStemMatrix(p, vaseH, stemLen, flowerR);
+        const tf = buildStemMatrix(p, vaseH, stemLen, ri, _scratchStemMat);
         const pts = transformSamples(localSamples, tf.stemMatrix);
         let maxOver = 0;
         let worstZ = 0;
@@ -346,7 +352,7 @@ export function analyzeAndComputeBouquetPlacements(
         let improvedSpin = false;
         for (let k = 0; k < 8; k++) {
           const candSpin = (k / 8) * Math.PI * 2;
-          const candTf = buildStemMatrix({ ...p, spin: candSpin }, vaseH, stemLen, flowerR);
+          const candTf = buildStemMatrix({ ...p, spin: candSpin }, vaseH, stemLen, ri, _scratchStemMat);
           const candPts = transformSamples(localSamples, candTf.stemMatrix);
           let candOver = 0;
           for (const pt of candPts) {
@@ -384,22 +390,22 @@ export function analyzeAndComputeBouquetPlacements(
 
   for (let i = 0; i < count; i++) {
     const p = poses[i];
-    const tf = buildStemMatrix(p, vaseH, stemLen, flowerR);
+    const ri = slotRadii[i];
+    const hi = slotHeights[i];
+    const tf = buildStemMatrix(p, vaseH, stemLen, ri);
     finalClouds.push(transformSamples(localSamples, tf.stemMatrix));
     finalShaftClouds.push(transformSamples(shaftOnly, tf.stemMatrix));
 
     flowerCenters.push({
-      x: tf.baseX + (stemLen + flowerH * 0.42) * tf.sinT * tf.cosA,
-      y: tf.baseY + (stemLen + flowerH * 0.42) * tf.sinT * tf.sinA,
-      z: tf.baseZ + (stemLen + flowerH * 0.42) * tf.cosT,
+      x: tf.baseX + (stemLen + hi * 0.42) * tf.sinT * tf.cosA,
+      y: tf.baseY + (stemLen + hi * 0.42) * tf.sinT * tf.sinA,
+      z: tf.baseZ + (stemLen + hi * 0.42) * tf.cosT,
     });
 
-    const flowerLocalOffset = new THREE.Matrix4().makeTranslation(0, 0, stemLen);
-    const flowerSpin = new THREE.Matrix4().makeRotationZ(i * GOLDEN_ANGLE_RAD);
     const flowerMatrix = new THREE.Matrix4()
       .copy(tf.stemMatrix)
-      .multiply(flowerLocalOffset)
-      .multiply(flowerSpin);
+      .multiply(_scratchTransMat.makeTranslation(0, 0, stemLen))
+      .multiply(_scratchRotSpinMat.makeRotationZ(i * GOLDEN_ANGLE_RAD));
 
     placements.push({ stemMatrix: tf.stemMatrix, flowerMatrix });
   }
@@ -477,7 +483,7 @@ export function computeBouquetPlacements(
 }
 
 /**
- * Merges an array of transformed non-indexed BufferGeometries into a single BufferGeometry.
+ * Merges an array of transformed BufferGeometries (indexed or non-indexed) into a single BufferGeometry.
  */
 export function mergeTransformedGeometries(
   items: { geometry: THREE.BufferGeometry; matrix?: THREE.Matrix4 }[]
@@ -485,7 +491,9 @@ export function mergeTransformedGeometries(
   let totalVerts = 0;
   for (const item of items) {
     const pos = item.geometry.getAttribute('position');
-    if (pos) totalVerts += pos.count;
+    if (!pos) continue;
+    const index = item.geometry.getIndex();
+    totalVerts += index ? index.count : pos.count;
   }
 
   const mergedPos = new Float32Array(totalVerts * 3);
@@ -495,9 +503,12 @@ export function mergeTransformedGeometries(
   for (const item of items) {
     const pos = item.geometry.getAttribute('position');
     if (!pos) continue;
+    const index = item.geometry.getIndex();
+    const len = index ? index.count : pos.count;
     const mat = item.matrix;
-    for (let i = 0; i < pos.count; i++) {
-      v.set(pos.getX(i), pos.getY(i), pos.getZ(i));
+    for (let i = 0; i < len; i++) {
+      const srcIdx = index ? index.getX(i) : i;
+      v.set(pos.getX(srcIdx), pos.getY(srcIdx), pos.getZ(srcIdx));
       if (mat) v.applyMatrix4(mat);
       mergedPos[offset++] = v.x;
       mergedPos[offset++] = v.y;
@@ -552,8 +563,145 @@ export interface PrintPlateLayout {
   totalDepthMm: number;
 }
 
+interface PlatePartSpec {
+  name: string;
+  geometry: THREE.BufferGeometry;
+  colorHex: string;
+  flipX: boolean;
+  rawBox: THREE.Box3;
+  baseWidth: number;
+  baseDepth: number;
+  isElongated: boolean;
+}
+
+interface PackedSlot {
+  spec: PlatePartSpec;
+  targetX: number;
+  targetY: number;
+  width: number;
+  depth: number;
+  rotZ90: boolean;
+}
+
+interface ShelfPackingResult {
+  slots: PackedSlot[];
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  totalWidth: number;
+  totalDepth: number;
+}
+
+function packShelfRows(
+  specs: PlatePartSpec[],
+  maxRowWidth: number,
+  gap: number
+): ShelfPackingResult {
+  const slots: PackedSlot[] = [];
+  let rowItems: { spec: PlatePartSpec; x: number; w: number; d: number; rotZ90: boolean }[] = [];
+  let rowWidth = 0;
+  let rowDepth = 0;
+  let curY = 0;
+
+  const flushRow = () => {
+    if (rowItems.length === 0) return;
+    const rowCenterY = curY + rowDepth * 0.5;
+    for (const item of rowItems) {
+      slots.push({
+        spec: item.spec,
+        targetX: item.x,
+        targetY: rowCenterY,
+        width: item.w,
+        depth: item.d,
+        rotZ90: item.rotZ90,
+      });
+    }
+    curY += rowDepth + gap;
+    rowItems = [];
+    rowWidth = 0;
+    rowDepth = 0;
+  };
+
+  for (const spec of specs) {
+    let w = spec.baseWidth;
+    let d = spec.baseDepth;
+    let rotZ90 = false;
+
+    if (spec.isElongated) {
+      const landscapeRot = spec.baseDepth > spec.baseWidth;
+      const wL = Math.max(spec.baseWidth, spec.baseDepth);
+      const dL = Math.min(spec.baseWidth, spec.baseDepth);
+      const wP = dL;
+      const dP = wL;
+
+      if (rowItems.length > 0) {
+        if (rowWidth + gap + wL <= maxRowWidth) {
+          w = wL;
+          d = dL;
+          rotZ90 = landscapeRot;
+        } else if (rowWidth + gap + wP <= maxRowWidth) {
+          w = wP;
+          d = dP;
+          rotZ90 = !landscapeRot;
+        } else {
+          flushRow();
+          if (wL <= maxRowWidth) {
+            w = wL;
+            d = dL;
+            rotZ90 = landscapeRot;
+          } else {
+            w = wP;
+            d = dP;
+            rotZ90 = !landscapeRot;
+          }
+        }
+      } else if (wL <= maxRowWidth) {
+        w = wL;
+        d = dL;
+        rotZ90 = landscapeRot;
+      } else {
+        w = wP;
+        d = dP;
+        rotZ90 = !landscapeRot;
+      }
+    } else if (rowItems.length > 0 && rowWidth + gap + w > maxRowWidth) {
+      flushRow();
+    }
+
+    const startX = rowItems.length === 0 ? 0 : rowWidth + gap;
+    rowItems.push({ spec, x: startX + w * 0.5, w, d, rotZ90 });
+    rowWidth = startX + w;
+    rowDepth = Math.max(rowDepth, d);
+  }
+
+  flushRow();
+
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity;
+  for (const s of slots) {
+    minX = Math.min(minX, s.targetX - s.width * 0.5);
+    maxX = Math.max(maxX, s.targetX + s.width * 0.5);
+    minY = Math.min(minY, s.targetY - s.depth * 0.5);
+    maxY = Math.max(maxY, s.targetY + s.depth * 0.5);
+  }
+
+  return {
+    slots,
+    minX,
+    maxX,
+    minY,
+    maxY,
+    totalWidth: maxX - minX,
+    totalDepth: maxY - minY,
+  };
+}
+
 /**
- * Computes centered Z = 0 Print Plate transforms for vase, flower(s), stem(s), and optional snap pin(s).
+ * Computes centered Z = 0 Print Plate transforms for vase, flower(s), stem(s), and optional snap pin(s)
+ * using 2D shelf bin-packing and exact post-rotation bounding-box centering.
  */
 export function composePrintPlateLayout(opts: {
   flowerGeometries: THREE.BufferGeometry[];
@@ -566,129 +714,135 @@ export function composePrintPlateLayout(opts: {
   pinGeo?: THREE.BufferGeometry;
   pinColor?: string;
   flipStemForPrint?: boolean;
+  bedSizeMm?: number;
 }): PrintPlateLayout {
   const n = Math.round(clamp(opts.count, 1, 6));
-  const rawItems: {
-    name: string;
-    geometry: THREE.BufferGeometry;
-    x: number;
-    y: number;
-    minZ: number;
-    flipX?: boolean;
-    width: number;
-    depth: number;
-    colorHex: string;
-  }[] = [];
   const gap = 10;
+  const specs: PlatePartSpec[] = [];
 
-  const vaseB = getBounds(opts.vaseGeo);
-  const stemB = getBounds(opts.stemGeo);
+  const makeSpec = (
+    name: string,
+    geometry: THREE.BufferGeometry,
+    colorHex: string,
+    flipX = false
+  ): PlatePartSpec => {
+    geometry.computeBoundingBox();
+    const rawBox = geometry.boundingBox!.clone();
+    const flipBox = flipX
+      ? rawBox.clone().applyMatrix4(new THREE.Matrix4().makeRotationX(Math.PI))
+      : rawBox;
+    const baseWidth = flipBox.max.x - flipBox.min.x;
+    const baseDepth = flipBox.max.y - flipBox.min.y;
+    const minSide = Math.max(0.1, Math.min(baseWidth, baseDepth));
+    const maxSide = Math.max(baseWidth, baseDepth);
+    return {
+      name,
+      geometry,
+      colorHex,
+      flipX,
+      rawBox,
+      baseWidth,
+      baseDepth,
+      isElongated: maxSide > minSide * 1.35,
+    };
+  };
 
-  rawItems.push({
-    name: 'Vase',
-    geometry: opts.vaseGeo,
-    x: 0,
-    y: 0,
-    minZ: vaseB.minZ,
-    width: vaseB.width,
-    depth: vaseB.depth,
-    colorHex: opts.vaseColor,
-  });
+  specs.push(makeSpec('Vase', opts.vaseGeo, opts.vaseColor, false));
 
-  // Compute max flower span across slots
-  let maxFlowerW = 0;
-  let maxFlowerD = 0;
-  const flowerBounds = Array.from({ length: n }, (_, i) => {
-    const geo = opts.flowerGeometries[i] ?? opts.flowerGeometries[0];
-    const b = getBounds(geo);
-    maxFlowerW = Math.max(maxFlowerW, b.width);
-    maxFlowerD = Math.max(maxFlowerD, b.depth);
-    return { geo, b, color: opts.flowerColors[i] ?? opts.flowerColors[0] };
-  });
-
-  const flowerColX = vaseB.maxX + gap + maxFlowerW * 0.5;
   for (let i = 0; i < n; i++) {
-    const y = (i - (n - 1) * 0.5) * (maxFlowerD + gap);
-    rawItems.push({
-      name: `Flower_${i + 1}`,
-      geometry: flowerBounds[i].geo,
-      x: flowerColX,
-      y,
-      minZ: flowerBounds[i].b.minZ,
-      width: flowerBounds[i].b.width,
-      depth: flowerBounds[i].b.depth,
-      colorHex: flowerBounds[i].color,
-    });
+    const geo = opts.flowerGeometries[i] ?? opts.flowerGeometries[0];
+    const color = opts.flowerColors[i] ?? opts.flowerColors[0];
+    specs.push(makeSpec(`Flower_${i + 1}`, geo, color, false));
   }
 
-  const stemColX = flowerColX + maxFlowerW * 0.5 + gap + stemB.width * 0.5;
-  // Flip vertical stems upside-down (180° around X) so the wider top collar prints face-down for bed adhesion
+  const stemB = getBounds(opts.stemGeo);
   const shouldFlipStem =
     opts.flipStemForPrint ?? stemB.height > Math.max(stemB.width, stemB.depth) * 1.4;
   for (let i = 0; i < n; i++) {
-    const y = (i - (n - 1) * 0.5) * (stemB.depth + gap);
-    rawItems.push({
-      name: `Stem_${i + 1}`,
-      geometry: opts.stemGeo,
-      x: stemColX,
-      y,
-      minZ: shouldFlipStem ? -stemB.maxZ : stemB.minZ,
-      flipX: shouldFlipStem,
-      width: stemB.width,
-      depth: stemB.depth,
-      colorHex: opts.stemColor,
-    });
+    specs.push(makeSpec(`Stem_${i + 1}`, opts.stemGeo, opts.stemColor, shouldFlipStem));
   }
 
   if (opts.pinGeo) {
-    const pinB = getBounds(opts.pinGeo);
-    const pinColX = stemColX + stemB.width * 0.5 + gap + pinB.width * 0.5;
     for (let i = 0; i < n; i++) {
-      const y = (i - (n - 1) * 0.5) * (pinB.depth + gap);
-      rawItems.push({
-        name: `Snap_Pin_${i + 1}`,
-        geometry: opts.pinGeo,
-        x: pinColX,
-        y,
-        minZ: pinB.minZ,
-        width: pinB.width,
-        depth: pinB.depth,
-        colorHex: opts.pinColor ?? opts.stemColor,
-      });
+      specs.push(
+        makeSpec(`Snap_Pin_${i + 1}`, opts.pinGeo, opts.pinColor ?? opts.stemColor, false)
+      );
     }
   }
 
-  // Center entire plate at (0, 0)
-  let minX = Infinity,
-    maxX = -Infinity,
-    minY = Infinity,
-    maxY = -Infinity;
-  for (const item of rawItems) {
-    minX = Math.min(minX, item.x - item.width * 0.5);
-    maxX = Math.max(maxX, item.x + item.width * 0.5);
-    minY = Math.min(minY, item.y - item.depth * 0.5);
-    maxY = Math.max(maxY, item.y + item.depth * 0.5);
-  }
-  const cx = (minX + maxX) * 0.5;
-  const cy = (minY + maxY) * 0.5;
+  // Sort parts by largest footprint span descending (then area descending) for tight shelf packing
+  const sortedSpecs = [...specs].sort((a, b) => {
+    const maxA = Math.max(a.baseWidth, a.baseDepth);
+    const maxB = Math.max(b.baseWidth, b.baseDepth);
+    if (Math.abs(maxB - maxA) > 1e-3) return maxB - maxA;
+    return b.baseWidth * b.baseDepth - a.baseWidth * a.baseDepth;
+  });
 
-  const parts: PrintPlatePart[] = rawItems.map((item) => {
-    const mat = new THREE.Matrix4().makeTranslation(item.x - cx, item.y - cy, -item.minZ);
-    if (item.flipX) {
-      mat.multiply(new THREE.Matrix4().makeRotationX(Math.PI));
+  let bestPacking: ShelfPackingResult;
+  if (opts.bedSizeMm && opts.bedSizeMm > 0) {
+    bestPacking = packShelfRows(sortedSpecs, opts.bedSizeMm, gap);
+  } else {
+    let totalArea = 0;
+    let minRequiredWidth = 0;
+    for (const s of sortedSpecs) {
+      totalArea += (s.baseWidth + gap) * (s.baseDepth + gap);
+      const minFit = s.isElongated ? Math.min(s.baseWidth, s.baseDepth) : s.baseWidth;
+      minRequiredWidth = Math.max(minRequiredWidth, minFit);
     }
+    const sqrtSide = Math.sqrt(totalArea);
+    const candidateWidths = [
+      Math.max(minRequiredWidth, sqrtSide * 0.9),
+      Math.max(minRequiredWidth, sqrtSide * 1.1),
+      Math.max(minRequiredWidth, sqrtSide * 1.35),
+    ];
+
+    bestPacking = packShelfRows(sortedSpecs, candidateWidths[0], gap);
+    let bestScore =
+      Math.max(bestPacking.totalWidth, bestPacking.totalDepth) +
+      0.1 * Math.abs(bestPacking.totalWidth - bestPacking.totalDepth);
+
+    for (let i = 1; i < candidateWidths.length; i++) {
+      const cand = packShelfRows(sortedSpecs, candidateWidths[i], gap);
+      const score =
+        Math.max(cand.totalWidth, cand.totalDepth) +
+        0.1 * Math.abs(cand.totalWidth - cand.totalDepth);
+      if (score < bestScore) {
+        bestScore = score;
+        bestPacking = cand;
+      }
+    }
+  }
+
+  const cx = (bestPacking.minX + bestPacking.maxX) * 0.5;
+  const cy = (bestPacking.minY + bestPacking.maxY) * 0.5;
+
+  const parts: PrintPlatePart[] = bestPacking.slots.map((slot) => {
+    const rotMat = new THREE.Matrix4();
+    if (slot.spec.flipX) {
+      rotMat.multiply(new THREE.Matrix4().makeRotationX(Math.PI));
+    }
+    if (slot.rotZ90) {
+      rotMat.premultiply(new THREE.Matrix4().makeRotationZ(Math.PI * 0.5));
+    }
+
+    const postRotBox = slot.spec.rawBox.clone().applyMatrix4(rotMat);
+    const dx = slot.targetX - cx - (postRotBox.min.x + postRotBox.max.x) * 0.5;
+    const dy = slot.targetY - cy - (postRotBox.min.y + postRotBox.max.y) * 0.5;
+    const dz = -postRotBox.min.z;
+
+    const mat = new THREE.Matrix4().makeTranslation(dx, dy, dz).multiply(rotMat);
     return {
-      name: item.name,
-      geometry: item.geometry,
+      name: slot.spec.name,
+      geometry: slot.spec.geometry,
       matrix: mat,
-      colorHex: item.colorHex,
+      colorHex: slot.spec.colorHex,
     };
   });
 
   return {
     parts,
-    totalWidthMm: Number((maxX - minX).toFixed(1)),
-    totalDepthMm: Number((maxY - minY).toFixed(1)),
+    totalWidthMm: Number(bestPacking.totalWidth.toFixed(1)),
+    totalDepthMm: Number(bestPacking.totalDepth.toFixed(1)),
   };
 }
 

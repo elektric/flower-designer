@@ -331,26 +331,30 @@ export interface StemCollisionPoint {
 }
 
 /**
- * Returns local upright collision spheres along the stem shaft and leaves.
+ * Evaluates the local X centerline offset of a curved stem at normalized height t in [0, 1].
  */
-export function getStemCollisionSamples(params: StemParams): StemCollisionPoint[] {
-  const length = clamp(params.length, 50, 240);
-  const stemR = Math.max(params.nozzleDiameter * 2, params.stemDiameter * 0.5);
-  const pts: StemCollisionPoint[] = [];
+export function evalStemCenterX(t: number, length: number, curveAmount: number): number {
+  const curveT = clamp((t - 0.05) / 0.9, 0, 1);
+  const sCurve = Math.sin(curveT * Math.PI);
+  return curveAmount * length * 0.14 * sCurve * sCurve;
+}
 
-  // Shaft samples
-  const shaftSteps = 8;
-  for (let i = 0; i <= shaftSteps; i++) {
-    const t = i / shaftSteps;
-    const curveT = clamp((t - 0.05) / 0.9, 0, 1);
-    const sCurve = Math.sin(curveT * Math.PI);
-    const x = params.curveAmount * length * 0.14 * sCurve * sCurve;
-    pts.push({ x, y: 0, z: t * length, r: stemR });
-  }
+export interface StemLeafSpec {
+  t: number;
+  azimuthRad: number;
+  length: number;
+  width: number;
+  angleDeg: number;
+  curl: number;
+}
 
-  // Leaf samples (base, mid, tip)
+/**
+ * Computes resolved per-leaf placement and shape parameters from StemParams.
+ */
+export function computeStemLeafSpecs(params: StemParams): StemLeafSpec[] {
   const leafCount = Math.round(clamp(params.leafCount, 0, 8));
   const safeMax = params.supportFreeLock ? Math.max(15, params.maxOverhangDeg - 1.5) : 80;
+  const specs: StemLeafSpec[] = [];
 
   for (let l = 0; l < leafCount; l++) {
     const ov = params.leafOverrides?.[l];
@@ -358,10 +362,6 @@ export function getStemCollisionSamples(params: StemParams): StemCollisionPoint[
 
     const frac = (l + 0.6) / (leafCount + 0.4);
     const t = clamp(ov?.heightRatio ?? lerp(0.24, 0.72, frac), 0.16, 0.84);
-    const curveT = clamp((t - 0.05) / 0.9, 0, 1);
-    const sCurve = Math.sin(curveT * Math.PI);
-    const cx = params.curveAmount * length * 0.14 * sCurve * sCurve;
-    const cz = t * length;
 
     let az = 0;
     if (params.leafArrangement === 'opposite') {
@@ -373,17 +373,52 @@ export function getStemCollisionSamples(params: StemParams): StemCollisionPoint[
     }
     az += (ov?.azimuthOffsetDeg ?? 0) * DEG2RAD;
 
-    const lLen = ov?.length ?? params.leafLength * lerp(1.05, 0.78, frac);
-    const lWidth = ov?.width ?? params.leafWidth * lerp(1.05, 0.8, frac);
-    const lAngleRad = clamp(ov?.angleDeg ?? params.leafAngleDeg, 12, safeMax) * DEG2RAD;
+    specs.push({
+      t,
+      azimuthRad: az,
+      length: ov?.length ?? params.leafLength * lerp(1.05, 0.78, frac),
+      width: ov?.width ?? params.leafWidth * lerp(1.05, 0.8, frac),
+      angleDeg: clamp(ov?.angleDeg ?? params.leafAngleDeg, 12, safeMax),
+      curl: ov?.curl ?? params.leafCurl,
+    });
+  }
+
+  return specs;
+}
+
+/**
+ * Returns local upright collision spheres along the stem shaft and leaves.
+ */
+export function getStemCollisionSamples(params: StemParams): StemCollisionPoint[] {
+  const length = clamp(params.length, 50, 240);
+  const stemR = Math.max(params.nozzleDiameter * 2, params.stemDiameter * 0.5);
+  const pts: StemCollisionPoint[] = [];
+
+  // Shaft samples
+  const shaftSteps = 8;
+  for (let i = 0; i <= shaftSteps; i++) {
+    const t = i / shaftSteps;
+    pts.push({
+      x: evalStemCenterX(t, length, params.curveAmount),
+      y: 0,
+      z: t * length,
+      r: stemR,
+    });
+  }
+
+  // Leaf samples (mid, tip)
+  for (const leaf of computeStemLeafSpecs(params)) {
+    const cx = evalStemCenterX(leaf.t, length, params.curveAmount);
+    const cz = leaf.t * length;
+    const lAngleRad = leaf.angleDeg * DEG2RAD;
     for (const u of [0.45, 0.85]) {
-      const distR = lLen * u * Math.sin(lAngleRad);
-      const dz = lLen * u * Math.cos(lAngleRad);
+      const distR = leaf.length * u * Math.sin(lAngleRad);
+      const dz = leaf.length * u * Math.cos(lAngleRad);
       pts.push({
-        x: cx + (stemR + distR) * Math.cos(az),
-        y: (stemR + distR) * Math.sin(az),
+        x: cx + (stemR + distR) * Math.cos(leaf.azimuthRad),
+        y: (stemR + distR) * Math.sin(leaf.azimuthRad),
         z: cz + dz,
-        r: Math.max(1.5, lWidth * 0.32),
+        r: Math.max(1.5, leaf.width * 0.32),
       });
     }
   }
@@ -408,7 +443,7 @@ export function generateStem(
 
   const res =
     params.resolution === 'ultra_high'
-      ? { segs: 175, steps: 218, leafNu: 76, leafNv: 43 }
+      ? { segs: 72, steps: 96, leafNu: 32, leafNv: 16 }
       : params.resolution === 'high'
         ? { segs: 45, steps: 57, leafNu: 20, leafNv: 11 }
         : { segs: 34, steps: 40, leafNu: 14, leafNv: 8 };
@@ -428,9 +463,7 @@ export function generateStem(
     const t = i / res.steps;
     const z = t * length;
     // Smooth curve with flat vertical ends so base sits flat at Z=0 and top collar seats flush
-    const curveT = clamp((t - 0.05) / 0.9, 0, 1);
-    const sCurve = Math.sin(curveT * Math.PI);
-    const x = params.curveAmount * length * 0.14 * sCurve * sCurve;
+    const x = evalStemCenterX(t, length, params.curveAmount);
     centers.push([x, 0, z]);
 
     let r = stemR;
@@ -461,38 +494,22 @@ export function generateStem(
   );
 
   // Leaves
-  const leafCount = Math.round(clamp(params.leafCount, 0, 8));
   const leafThick = Math.max(minAllowed, 1.4);
-  for (let l = 0; l < leafCount; l++) {
-    const ov = params.leafOverrides?.[l];
-    if (ov && ov.enabled === false) continue;
-
-    const frac = (l + 0.6) / (leafCount + 0.4);
-    const t = clamp(ov?.heightRatio ?? lerp(0.24, 0.72, frac), 0.16, 0.84);
-    const idx = Math.min(res.steps, Math.round(t * res.steps));
+  for (const leaf of computeStemLeafSpecs(params)) {
+    const idx = Math.min(res.steps, Math.round(leaf.t * res.steps));
     const [cx, cy, cz] = centers[idx];
     const rAtZ = radii[idx];
 
-    let az = 0;
-    if (params.leafArrangement === 'opposite') {
-      az = (l % 2) * Math.PI + Math.floor(l / 2) * 0.6;
-    } else if (params.leafArrangement === 'spiral') {
-      az = l * GOLDEN_ANGLE_RAD;
-    } else {
-      az = l * Math.PI + l * 0.35;
-    }
-    az += (ov?.azimuthOffsetDeg ?? 0) * DEG2RAD;
-
     appendStemLeaf(builder, {
-      ax: cx + rAtZ * 0.7 * Math.cos(az),
-      ay: cy + rAtZ * 0.7 * Math.sin(az),
+      ax: cx + rAtZ * 0.7 * Math.cos(leaf.azimuthRad),
+      ay: cy + rAtZ * 0.7 * Math.sin(leaf.azimuthRad),
       az: cz,
-      azimuthRad: az,
-      length: ov?.length ?? params.leafLength * lerp(1.05, 0.78, frac),
-      width: ov?.width ?? params.leafWidth * lerp(1.05, 0.8, frac),
+      azimuthRad: leaf.azimuthRad,
+      length: leaf.length,
+      width: leaf.width,
       thickness: leafThick,
-      angleDeg: ov?.angleDeg ?? params.leafAngleDeg,
-      curl: ov?.curl ?? params.leafCurl,
+      angleDeg: leaf.angleDeg,
+      curl: leaf.curl,
       supportFreeLock: params.supportFreeLock,
       maxOverhangDeg: params.maxOverhangDeg,
       nu: res.leafNu,

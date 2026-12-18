@@ -1,60 +1,14 @@
 import * as THREE from 'three';
 import { FlowerParams, PrintabilityReport } from '../types/flower';
-
-const DEG2RAD = Math.PI / 180;
-const RAD2DEG = 180 / Math.PI;
-const GOLDEN_ANGLE_RAD = 137.50776405003785 * DEG2RAD;
-
-interface MeshBuilder {
-  positions: number[];
-  isInternalTri: boolean[];
-  addTri: (
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-    internal?: boolean
-  ) => void;
-  addQuad: (
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-    d: [number, number, number],
-    internal?: boolean
-  ) => void;
-}
-
-function createMeshBuilder(): MeshBuilder {
-  const positions: number[] = [];
-  const isInternalTri: boolean[] = [];
-  const addTri = (
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-    internal = false
-  ) => {
-    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
-    isInternalTri.push(internal);
-  };
-  const addQuad = (
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-    d: [number, number, number],
-    internal = false
-  ) => {
-    addTri(a, b, c, internal);
-    addTri(a, c, d, internal);
-  };
-  return { positions, isInternalTri, addTri, addQuad };
-}
-
-function clamp(v: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, v));
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
+import {
+  buildAnalyzedGeometry,
+  clamp,
+  createMeshBuilder,
+  DEG2RAD,
+  GOLDEN_ANGLE_RAD,
+  lerp,
+  MeshBuilder,
+} from './meshUtils';
 
 /**
  * Computes the normalized petal half-width profile in [0..1] along u in [0..1].
@@ -678,7 +632,7 @@ export function generateFlower(params: FlowerParams): GeneratedFlower {
 
   const resConfig =
     params.resolution === 'ultra_high'
-      ? { nu: 121, nv: 66, latheSeg: 350, seedLon: 66, seedLat: 33 }
+      ? { nu: 48, nv: 24, latheSeg: 144, seedLon: 24, seedLat: 12 }
       : params.resolution === 'high'
         ? { nu: 31, nv: 17, latheSeg: 90, seedLon: 17, seedLat: 9 }
         : { nu: 23, nv: 11, latheSeg: 68, seedLon: 14, seedLat: 7 };
@@ -980,150 +934,32 @@ export function generateFlower(params: FlowerParams): GeneratedFlower {
   }
 
   // 4. Construct BufferGeometry + Overhang Heatmap Analysis + Printability Report
-  const posArr = new Float32Array(builder.positions);
-  const vertexCount = posArr.length / 3;
-  const triCount = vertexCount / 3;
-  const colorArr = new Float32Array(vertexCount * 3);
+  const { geometry, report } = buildAnalyzedGeometry(builder, {
+    maxOverhangDeg: params.maxOverhangDeg,
+    nozzleDiameter: params.nozzleDiameter,
+    minWallMm: effectivePetalThickness,
+    flatBaseRadiusMm: flatBaseRadius,
+    supportFreeLock: params.supportFreeLock,
+    shouldIgnoreOverhangTri: (ax, ay, az, bx, by, bz, cx, cy, cz) => {
+      // Ignore triangles whose centroid is buried inside the receptacle + dome solid
+      const centroidR = Math.hypot((ax + bx + cx) / 3, (ay + by + cy) / 3);
+      const centroidZ = (az + bz + cz) / 3;
+      const domeNormR = clamp(centroidR / Math.max(1, receptacleTopRadius), 0, 1);
+      const domeSurfZ =
+        baseHeight +
+        (params.centerStyle === 'minimal' ? centerHeight * 0.25 : centerHeight) *
+          Math.sqrt(Math.max(0, 1 - domeNormR * domeNormR));
+      return centroidR < receptacleTopRadius * 0.94 && centroidZ < domeSurfZ - 0.15;
+    },
+  });
 
-  let minX = Infinity,
-    maxX = -Infinity,
-    minY = Infinity,
-    maxY = -Infinity,
-    minZ = Infinity,
-    maxZ = -Infinity;
-
-  let signedVolumeMm3 = 0;
-  let maxOverhangFound = 0;
-  let overhangWarnTris = 0;
-  let checkedDownwardTris = 0;
-  let hasNaN = false;
-
-  const safeColor = new THREE.Color('#64748b'); // neutral cool slate for safe faces in heatmap
-  const warnColor = new THREE.Color('#f59e0b'); // amber near limit
-  const dangerColor = new THREE.Color('#ef4444'); // red exceeding maxOverhangDeg
-  const bedColor = new THREE.Color('#10b981'); // emerald for flat build plate contact
-
-  for (let t = 0; t < triCount; t++) {
-    const idx = t * 9;
-    const ax = posArr[idx],
-      ay = posArr[idx + 1],
-      az = posArr[idx + 2];
-    const bx = posArr[idx + 3],
-      by = posArr[idx + 4],
-      bz = posArr[idx + 5];
-    const cx = posArr[idx + 6],
-      cy = posArr[idx + 7],
-      cz = posArr[idx + 8];
-
-    if (
-      Number.isNaN(ax) ||
-      Number.isNaN(ay) ||
-      Number.isNaN(az) ||
-      Number.isNaN(bx) ||
-      Number.isNaN(cx)
-    ) {
-      hasNaN = true;
-      continue;
-    }
-
-    minX = Math.min(minX, ax, bx, cx);
-    maxX = Math.max(maxX, ax, bx, cx);
-    minY = Math.min(minY, ay, by, cy);
-    maxY = Math.max(maxY, ay, by, cy);
-    minZ = Math.min(minZ, az, bz, cz);
-    maxZ = Math.max(maxZ, az, bz, cz);
-
-    // Cross product (b - a) x (c - a)
-    const abx = bx - ax,
-      aby = by - ay,
-      abz = bz - az;
-    const acx = cx - ax,
-      acy = cy - ay,
-      acz = cz - az;
-    const nx = aby * acz - abz * acy;
-    const ny = abz * acx - abx * acz;
-    const nz = abx * acy - aby * acx;
-    const len = Math.hypot(nx, ny, nz);
-
-    // Signed tetrahedron volume
-    signedVolumeMm3 +=
-      (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6;
-
-    let col = safeColor;
-    const triMinZ = Math.min(az, bz, cz);
-    const triMaxZ = Math.max(az, bz, cz);
-
-    if (triMaxZ <= 0.15) {
-      col = bedColor;
-    } else if (!builder.isInternalTri[t] && len > 1e-8) {
-      const unitNz = nz / len;
-      if (unitNz < -0.02 && triMinZ > 0.35) {
-        // Downward-facing exterior triangle above the build plate
-        const overhangDeg = Math.asin(clamp(-unitNz, 0, 1)) * RAD2DEG;
-        // Ignore triangles whose centroid is buried inside the receptacle + dome solid
-        const centroidR = Math.hypot((ax + bx + cx) / 3, (ay + by + cy) / 3);
-        const centroidZ = (az + bz + cz) / 3;
-        const domeNormR = clamp(centroidR / Math.max(1, receptacleTopRadius), 0, 1);
-        const domeSurfZ =
-          baseHeight +
-          (params.centerStyle === 'minimal' ? centerHeight * 0.25 : centerHeight) *
-            Math.sqrt(Math.max(0, 1 - domeNormR * domeNormR));
-        const isBuriedInCore =
-          centroidR < receptacleTopRadius * 0.94 && centroidZ < domeSurfZ - 0.15;
-
-        if (!isBuriedInCore) {
-          checkedDownwardTris++;
-          if (overhangDeg > maxOverhangFound) {
-            maxOverhangFound = overhangDeg;
-          }
-          if (overhangDeg > params.maxOverhangDeg + 1.5) {
-            overhangWarnTris++;
-            col = dangerColor;
-          } else if (overhangDeg > params.maxOverhangDeg - 6.0) {
-            col = warnColor;
-          }
-        }
-      }
-    }
-
-    for (let v = 0; v < 3; v++) {
-      const ci = t * 9 + v * 3;
-      colorArr[ci] = col.r;
-      colorArr[ci + 1] = col.g;
-      colorArr[ci + 2] = col.b;
-    }
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(colorArr, 3));
-  geometry.computeVertexNormals();
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-
-  const widthMm = Number((maxX - minX).toFixed(1));
-  const depthMm = Number((maxY - minY).toFixed(1));
-  const heightMm = Number((maxZ - minZ).toFixed(1));
-  const volumeCm3 = Math.max(0, signedVolumeMm3 / 1000);
-  // PLA density ~1.24 g/cm³; typical flower print is ~65% solid due to thin perimeters
-  const estimatedPlAGrams = Number((volumeCm3 * 1.24 * 0.72).toFixed(1));
-  const baseContactAreaMm2 = Math.round(Math.PI * flatBaseRadius * flatBaseRadius);
-
-  const overhangWarningPct =
-    checkedDownwardTris > 0
-      ? Number(((overhangWarnTris / triCount) * 100).toFixed(1))
-      : 0;
-
-  const isSupportFree = overhangWarnTris === 0 || maxOverhangFound <= params.maxOverhangDeg + 2.0;
-  const maxSpan = Math.max(widthMm, depthMm);
+  // Apply flower-specific report refinements & warnings
+  const maxSpan = Math.max(report.widthMm, report.depthMm);
   const isBaseAdequate = flatBaseRadius * 2 >= Math.max(12, maxSpan * 0.2);
-  const isThicknessSafe = effectivePetalThickness >= minAllowedThickness;
-  const isWatertight = !hasNaN && signedVolumeMm3 > 10 && minZ >= -0.05;
-
   const warnings: string[] = [];
-  if (!isSupportFree) {
+  if (!report.isSupportFree) {
     warnings.push(
-      `Steep overhangs detected (${maxOverhangFound.toFixed(0)}° > ${params.maxOverhangDeg}° limit). Enable Support-Free Lock or reduce outer opening/curl.`
+      `Steep overhangs detected (${report.maxOverhangDeg.toFixed(0)}° > ${params.maxOverhangDeg}° limit). Enable Support-Free Lock or reduce outer opening/curl.`
     );
   }
   if (!isBaseAdequate) {
@@ -1138,33 +974,22 @@ export function generateFlower(params: FlowerParams): GeneratedFlower {
   }
 
   let overallStatus: PrintabilityReport['overallStatus'] = 'ready';
-  if (!isSupportFree) {
+  if (!report.isSupportFree) {
     overallStatus = 'needs_supports';
   } else if (warnings.length > 0) {
     overallStatus = 'caution';
   }
 
-  const report: PrintabilityReport = {
-    widthMm,
-    depthMm,
-    heightMm,
-    triangleCount: triCount,
-    maxOverhangDeg: Number(maxOverhangFound.toFixed(1)),
-    overhangWarningPct,
-    minPetalThicknessMm: Number(
-      Math.max(minAllowedThickness, effectivePetalThickness * params.tipTaperThickness).toFixed(2)
-    ),
-    minAllowedThicknessMm: minAllowedThickness,
-    baseContactAreaMm2,
-    volumeCm3: Number(volumeCm3.toFixed(1)),
-    estimatedPlAGrams,
-    isSupportFree,
-    isBaseAdequate,
-    isThicknessSafe,
-    isWatertight,
-    overallStatus,
-    warnings,
+  return {
+    geometry,
+    report: {
+      ...report,
+      minPetalThicknessMm: Number(
+        Math.max(minAllowedThickness, effectivePetalThickness * params.tipTaperThickness).toFixed(2)
+      ),
+      isBaseAdequate,
+      overallStatus,
+      warnings,
+    },
   };
-
-  return { geometry, report };
 }

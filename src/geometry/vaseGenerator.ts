@@ -99,6 +99,7 @@ function evalBaseProfile(t: number, params: VaseParams): number {
 
 function remeshAndSmoothBuilder(builder: ReturnType<typeof createMeshBuilder>, passes: number) {
   const rawPos = builder.positions;
+  const rawInternal = builder.isInternalTri;
   const rawTriCount = Math.floor(rawPos.length / 9);
   if (rawTriCount === 0) return;
 
@@ -106,6 +107,7 @@ function remeshAndSmoothBuilder(builder: ReturnType<typeof createMeshBuilder>, p
   const vertMap = new Map<string, number>();
   const verts: [number, number, number][] = [];
   const tris: [number, number, number][] = [];
+  const triInternals: boolean[] = [];
 
   const getOrAddVert = (x: number, y: number, z: number): number => {
     const key = `${Math.round(x * 500)}_${Math.round(y * 500)}_${Math.round(z * 500)}`;
@@ -123,10 +125,12 @@ function remeshAndSmoothBuilder(builder: ReturnType<typeof createMeshBuilder>, p
     const b = getOrAddVert(rawPos[i + 3], rawPos[i + 4], rawPos[i + 5]);
     const c = getOrAddVert(rawPos[i + 6], rawPos[i + 7], rawPos[i + 8]);
     tris.push([a, b, c]);
+    triInternals.push(Boolean(rawInternal[t]));
   }
 
   // 2. Subdivide 1-to-4 if mesh is modest in size for a visibly smoother remesh
   let activeTris = tris;
+  let activeInternals = triInternals;
   if (rawTriCount <= 40000) {
     const midCache = new Map<string, number>();
     const getMid = (u: number, v: number): number => {
@@ -142,13 +146,18 @@ function remeshAndSmoothBuilder(builder: ReturnType<typeof createMeshBuilder>, p
     };
 
     const subTris: [number, number, number][] = [];
-    for (const [a, b, c] of tris) {
+    const subInternals: boolean[] = [];
+    for (let t = 0; t < tris.length; t++) {
+      const [a, b, c] = tris[t];
+      const internal = triInternals[t];
       const ab = getMid(a, b);
       const bc = getMid(b, c);
       const ca = getMid(c, a);
       subTris.push([a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]);
+      subInternals.push(internal, internal, internal, internal);
     }
     activeTris = subTris;
+    activeInternals = subInternals;
   }
 
   // 3. Build vertex adjacency for Taubin (lambda / mu) smoothing
@@ -201,8 +210,9 @@ function remeshAndSmoothBuilder(builder: ReturnType<typeof createMeshBuilder>, p
   // 4. Write smoothed triangles back into builder
   builder.positions.length = 0;
   builder.isInternalTri.length = 0;
-  for (const [a, b, c] of activeTris) {
-    builder.addTri(verts[a], verts[b], verts[c], false);
+  for (let t = 0; t < activeTris.length; t++) {
+    const [a, b, c] = activeTris[t];
+    builder.addTri(verts[a], verts[b], verts[c], activeInternals[t]);
   }
 }
 
@@ -213,7 +223,7 @@ export function generateVase(params: VaseParams): GeneratedVase {
 
   const baseRes =
     params.resolution === 'ultra_high'
-      ? { zSteps: 395, radialSegs: 459 }
+      ? { zSteps: 160, radialSegs: 192 }
       : params.resolution === 'high'
         ? { zSteps: 102, radialSegs: 119 }
         : { zSteps: 68, radialSegs: 85 };

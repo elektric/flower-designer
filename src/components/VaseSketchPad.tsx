@@ -10,6 +10,8 @@ type SketchMode = 'freehand' | 'curves';
 
 const BIN_COUNT = 64;
 const HANDLE_COUNT = 12;
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -356,14 +358,60 @@ export const VaseSketchPad: React.FC<VaseSketchPadProps> = ({ samples, onChange 
   const [expanded, setExpanded] = useState(false);
   const [mode, setMode] = useState<SketchMode>('freehand');
   const [history, setHistory] = useState<number[][]>([]);
+  const modalRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!expanded) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const container = modalRef.current;
+
+    if (container) {
+      const focusables = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+        (el) => el.offsetParent !== null || el === document.activeElement
+      );
+      if (focusables.length > 0) {
+        focusables[0].focus();
+      } else {
+        container.focus();
+      }
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setExpanded(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setExpanded(false);
+        return;
+      }
+      if (e.key === 'Tab' && container) {
+        const focusables = Array.from(
+          container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        if (focusables.length === 0) {
+          e.preventDefault();
+          container.focus();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey) {
+          if (document.activeElement === first || !container.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last || !container.contains(document.activeElement)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (previousFocus && typeof previousFocus.focus === 'function') {
+        previousFocus.focus();
+      }
+    };
   }, [expanded]);
 
   const activeSamples = samples.length >= 3 ? samples : Array(BIN_COUNT).fill(1);
@@ -496,7 +544,7 @@ export const VaseSketchPad: React.FC<VaseSketchPadProps> = ({ samples, onChange 
             if (e.target === e.currentTarget) setExpanded(false);
           }}
         >
-          <div className="sketch-modal">
+          <div ref={modalRef} className="sketch-modal" tabIndex={-1}>
             <div className="sketch-modal-header">
               <span>Draw Vase Cross-Section</span>
               <button
