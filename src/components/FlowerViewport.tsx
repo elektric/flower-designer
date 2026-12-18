@@ -23,6 +23,13 @@ interface FlowerViewportProps {
   previewRotation?: [number, number, number];
 }
 
+function hasNonEmptyBounds(geo: THREE.BufferGeometry): boolean {
+  geo.computeBoundingBox();
+  const b = geo.boundingBox;
+  if (!b) return false;
+  return b.max.x - b.min.x > 0.1 || b.max.y - b.min.y > 0.1 || b.max.z - b.min.z > 0.1;
+}
+
 function fitCameraToGeometry(
   camera: THREE.PerspectiveCamera,
   controls: OrbitControls,
@@ -40,22 +47,24 @@ function fitCameraToGeometry(
   const radius = sphere ? sphere.radius : Math.max(spanX, spanY, spanZ) * 0.55;
   const halfFovRad = (camera.fov * 0.5 * Math.PI) / 180;
   const aspectFactor = Math.min(1, camera.aspect || 1);
-  const fitDist = (radius / (Math.sin(halfFovRad) * aspectFactor)) * 1.22;
-  const dist = Math.max(95, fitDist);
+  const fitDist = (radius / (Math.sin(halfFovRad) * aspectFactor)) * 1.4;
+  const dist = Math.max(115, fitDist);
+  const midX = bbox ? (bbox.min.x + bbox.max.x) * 0.5 : 0;
   const midY = bbox ? (bbox.min.z + bbox.max.z) * 0.5 : 18;
+  const midZ = bbox ? -(bbox.min.y + bbox.max.y) * 0.5 : 0;
 
   if (preset === 'bottom') {
-    controls.target.set(0, Math.min(8, midY * 0.35), 0);
-    camera.position.set(0, -dist * 0.85, dist * 0.32);
+    controls.target.set(midX, Math.min(8, midY * 0.35), midZ);
+    camera.position.set(midX, -dist * 0.85, midZ + dist * 0.32);
   } else if (preset === 'front') {
-    controls.target.set(0, midY, 0);
-    camera.position.set(0, midY + dist * 0.08, dist);
+    controls.target.set(midX, midY, midZ);
+    camera.position.set(midX, midY + dist * 0.08, midZ + dist);
   } else if (preset === 'top') {
-    controls.target.set(0, midY, 0);
-    camera.position.set(0, midY + dist * 1.05, 0.01);
+    controls.target.set(midX, midY, midZ);
+    camera.position.set(midX, midY + dist * 1.05, midZ + 0.01);
   } else {
-    controls.target.set(0, midY, 0);
-    camera.position.set(dist * 0.62, midY + dist * 0.45, dist * 0.72);
+    controls.target.set(midX, midY, midZ);
+    camera.position.set(midX + dist * 0.62, midY + dist * 0.45, midZ + dist * 0.72);
   }
   camera.updateProjectionMatrix();
   const prevDamp = controls.enableDamping;
@@ -87,6 +96,8 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
   const overhangMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const geometryRef = useRef(geometry);
   geometryRef.current = geometry;
+  const userInteractedRef = useRef(false);
+  const pendingFitRef = useRef(true);
 
   const {
     containerRef,
@@ -128,7 +139,15 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
     useShadowPlane: true,
     isCameraBelow: (camera) => camera.position.y < -0.5,
     onInit: ({ scene, camera, controls }) => {
-      fitCameraToGeometry(camera, controls, geometryRef.current, 'iso');
+      controls.addEventListener('start', () => {
+        userInteractedRef.current = true;
+      });
+      if (hasNonEmptyBounds(geometryRef.current)) {
+        fitCameraToGeometry(camera, controls, geometryRef.current, 'iso');
+        pendingFitRef.current = false;
+      } else {
+        pendingFitRef.current = true;
+      }
 
       const shadedMat = new THREE.MeshStandardMaterial({
         color: new THREE.Color(filamentColor),
@@ -215,8 +234,18 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
         : undefined;
       buildHeightRuler(rulerGroupRef.current, objH, minX - 16, bounds);
     }
+    if (
+      pendingFitRef.current &&
+      !userInteractedRef.current &&
+      cameraRef.current &&
+      controlsRef.current &&
+      hasNonEmptyBounds(geometry)
+    ) {
+      fitCameraToGeometry(cameraRef.current, controlsRef.current, geometry, 'iso');
+      pendingFitRef.current = false;
+    }
     requestRender();
-  }, [geometry, rulerGroupRef, requestRender]);
+  }, [geometry, cameraRef, controlsRef, rulerGroupRef, requestRender]);
 
   // Update optional preview mesh (e.g. flower preview on stem view)
   useEffect(() => {
@@ -262,9 +291,13 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
 
   // Re-fit camera only when switching between designers (not when editing sliders)
   useEffect(() => {
-    if (cameraRef.current && controlsRef.current) {
+    userInteractedRef.current = false;
+    if (cameraRef.current && controlsRef.current && hasNonEmptyBounds(geometryRef.current)) {
       fitCameraToGeometry(cameraRef.current, controlsRef.current, geometryRef.current, 'iso');
+      pendingFitRef.current = false;
       requestRender();
+    } else {
+      pendingFitRef.current = true;
     }
   }, [designerKey, cameraRef, controlsRef, requestRender]);
 

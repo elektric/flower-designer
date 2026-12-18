@@ -87,20 +87,26 @@ body,
   transform: translateY(0);
 }
 
-/* Shared Scrollbars */
-.controls-scroll,
-.changelog-scroll {
+/* Shared Scrollbars (matches Botanical Presets scrollbar across app) */
+* {
   scrollbar-width: thin;
-  scrollbar-color: #2f3847 transparent;
+  scrollbar-color: rgba(227, 168, 79, 0.78) transparent;
 }
 
-.controls-scroll::-webkit-scrollbar,
-.changelog-scroll::-webkit-scrollbar {
-  width: 6px;
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
 }
 
-.controls-scroll::-webkit-scrollbar-thumb,
-.changelog-scroll::-webkit-scrollbar-thumb {
-  background: #2f3847;
-  border-radius: 3px;
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(227, 168, 79, 0.78);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: #e3a84f;
 }
