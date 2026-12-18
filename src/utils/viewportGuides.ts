@@ -111,7 +111,7 @@ export function buildPlateWithMarkings(
   group.add(lengthLabel);
 
   // Tick marks along front (Width) & right (Length) edges every 50mm
-  const step = bedSizeMm <= 200 ? 50 : 50;
+  const step = 50;
   const tickPoints: THREE.Vector3[] = [];
   for (let d = 0; d <= bedSizeMm; d += step) {
     const pos = -half + d;

@@ -84,7 +84,7 @@ export function generateConnectorPin(
 
   const radialSegs =
     resolution === 'ultra_high'
-      ? 960
+      ? 96
       : resolution === 'high'
         ? 64
         : 48;

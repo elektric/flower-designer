@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /**
- * Serializes a non-indexed Z-up BufferGeometry (in millimeters) to standard Binary STL.
+ * Serializes a Z-up BufferGeometry (indexed or non-indexed, in millimeters) to standard Binary STL.
  * Binary STL is compact, exact, and universally supported by PrusaSlicer, Bambu Studio, OrcaSlicer, and Cura.
  */
 export function geometryToBinarySTL(geometry: THREE.BufferGeometry, headerLabel = 'FloraCAD 3D-Printable Flower'): ArrayBuffer {
@@ -10,7 +10,8 @@ export function geometryToBinarySTL(geometry: THREE.BufferGeometry, headerLabel 
     throw new Error('Geometry has no position attribute.');
   }
 
-  const triCount = Math.floor(posAttr.count / 3);
+  const index = geometry.getIndex();
+  const triCount = index ? Math.floor(index.count / 3) : Math.floor(posAttr.count / 3);
   const bufferLength = 84 + triCount * 50;
   const buffer = new ArrayBuffer(bufferLength);
   const view = new DataView(buffer);
@@ -27,18 +28,22 @@ export function geometryToBinarySTL(geometry: THREE.BufferGeometry, headerLabel 
 
   let offset = 84;
   for (let t = 0; t < triCount; t++) {
-    const i0 = t * 3;
+    const base = t * 3;
+    const i0 = index ? index.getX(base) : base;
+    const i1 = index ? index.getX(base + 1) : base + 1;
+    const i2 = index ? index.getX(base + 2) : base + 2;
+
     const ax = posAttr.getX(i0);
     const ay = posAttr.getY(i0);
     const az = posAttr.getZ(i0);
 
-    const bx = posAttr.getX(i0 + 1);
-    const by = posAttr.getY(i0 + 1);
-    const bz = posAttr.getZ(i0 + 1);
+    const bx = posAttr.getX(i1);
+    const by = posAttr.getY(i1);
+    const bz = posAttr.getZ(i1);
 
-    const cx = posAttr.getX(i0 + 2);
-    const cy = posAttr.getY(i0 + 2);
-    const cz = posAttr.getZ(i0 + 2);
+    const cx = posAttr.getX(i2);
+    const cy = posAttr.getY(i2);
+    const cz = posAttr.getZ(i2);
 
     // Face normal
     const abx = bx - ax,

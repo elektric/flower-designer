@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, HelpCircle, Lock } from 'lucide-react';
 
 export const InfoTooltip: React.FC<{ text: string }> = ({ text }) => {
@@ -75,24 +75,88 @@ export const SliderRow: React.FC<SliderRowProps> = ({
   locked = false,
   onChange,
 }) => {
+  const sliderId = useId();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const numberInputRef = useRef<HTMLInputElement | null>(null);
+  const cancelledRef = useRef(false);
+
   const decimals = Number.isInteger(step) ? 0 : step < 0.1 ? 2 : 1;
   const displayVal = value.toFixed(decimals);
   const clampStep = (next: number) => {
     const clamped = Math.min(max, Math.max(min, next));
     return Number(clamped.toFixed(Math.max(decimals, 2)));
   };
+
+  useEffect(() => {
+    if (editing) {
+      numberInputRef.current?.focus();
+      numberInputRef.current?.select();
+    }
+  }, [editing]);
+
+  const startEditing = () => {
+    cancelledRef.current = false;
+    setDraft(displayVal);
+    setEditing(true);
+  };
+
+  const commitDraft = () => {
+    if (cancelledRef.current) {
+      cancelledRef.current = false;
+      setEditing(false);
+      return;
+    }
+    const parsed = parseFloat(draft);
+    if (!Number.isNaN(parsed) && Number.isFinite(parsed)) {
+      onChange(clampStep(parsed));
+    }
+    setEditing(false);
+  };
+
   return (
     <div className="param-row">
       <div className="param-header">
-        <span className="param-label">
+        <label htmlFor={sliderId} className="param-label">
           {label}
           {locked && <Lock size={11} className="inline-lock-icon" />}
           {tooltip && <InfoTooltip text={tooltip} />}
-        </span>
-        <span className="param-value">
-          {displayVal}
-          {unit}
-        </span>
+        </label>
+        {editing ? (
+          <input
+            ref={numberInputRef}
+            type="number"
+            className="param-number-input"
+            min={min}
+            max={max}
+            step={step}
+            aria-label={`${label} numeric value`}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commitDraft}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitDraft();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                cancelledRef.current = true;
+                setEditing(false);
+              }
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            className="param-value-btn"
+            onClick={startEditing}
+            title={`Click to type exact ${label} value`}
+            aria-label={`Edit ${label} value (${displayVal}${unit})`}
+          >
+            {displayVal}
+            {unit}
+          </button>
+        )}
       </div>
       <div className="slider-stepper-row">
         <button
@@ -106,6 +170,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
           −
         </button>
         <input
+          id={sliderId}
           type="range"
           min={min}
           max={max}

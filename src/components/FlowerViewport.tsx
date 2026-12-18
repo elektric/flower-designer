@@ -1,11 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import {
-  buildHeightRuler,
-  buildPlateWithMarkings,
-  disposeGroupResources,
-} from '../utils/viewportGuides';
+import { buildHeightRuler } from '../utils/viewportGuides';
+import { useThreeViewport } from '../hooks/useThreeViewport';
 
 export type ViewMode = 'shaded' | 'overhang';
 export type CameraPreset = 'iso' | 'front' | 'top' | 'bottom';
@@ -82,229 +79,123 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
   previewPosition = [0, 0, 0],
   previewRotation = [0, 0, 0],
 }) => {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const sceneRef = useRef<THREE.Scene | null>(null);
-  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
-  const controlsRef = useRef<OrbitControls | null>(null);
   const meshRef = useRef<THREE.Mesh | null>(null);
   const wireMeshRef = useRef<THREE.Mesh | null>(null);
   const previewMeshRef = useRef<THREE.Mesh | null>(null);
   const previewMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
-  const buildPlateGroupRef = useRef<THREE.Group | null>(null);
-  const plateMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
-  const shadowPlaneRef = useRef<THREE.Mesh | null>(null);
-  const rulerGroupRef = useRef<THREE.Group | null>(null);
   const shadedMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const overhangMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
-  const autoRotateRef = useRef(autoRotate);
   const geometryRef = useRef(geometry);
   geometryRef.current = geometry;
 
-  useEffect(() => {
-    autoRotateRef.current = autoRotate;
-    if (controlsRef.current) {
-      controlsRef.current.autoRotate = autoRotate;
-    }
-  }, [autoRotate]);
+  const {
+    containerRef,
+    cameraRef,
+    controlsRef,
+    rulerGroupRef,
+    requestRender,
+  } = useThreeViewport({
+    backgroundColor: '#13161b',
+    camera: {
+      fov: 40,
+      near: 0.5,
+      far: 1200,
+      initialPosition: [78, 66, 86],
+    },
+    controls: {
+      dampingFactor: 0.06,
+      minDistance: 24,
+      maxDistance: 900,
+      target: [0, 18, 0],
+      autoRotateSpeed: 1.1,
+    },
+    lighting: {
+      hemisphere: { skyColor: '#eef4ff', groundColor: '#2b303a', intensity: 0.9 },
+      key: {
+        color: '#fff8ee',
+        intensity: 1.65,
+        position: [75, 130, 85],
+        shadowFrustum: 110,
+        shadowNear: 20,
+        shadowFar: 360,
+      },
+      fill: { color: '#b7d2f2', intensity: 0.65, position: [-90, 55, -60] },
+      rim: { color: '#ffd7b5', intensity: 0.45, position: [0, 40, -110] },
+    },
+    bedSizeMm,
+    showBuildPlate,
+    autoRotate,
+    useShadowPlane: true,
+    isCameraBelow: (camera) => camera.position.y < -0.5,
+    onInit: ({ scene, camera, controls }) => {
+      fitCameraToGeometry(camera, controls, geometryRef.current, 'iso');
 
-  // Initialize Three.js scene once
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
+      const shadedMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(filamentColor),
+        roughness: 0.42,
+        metalness: 0.06,
+        side: THREE.FrontSide,
+      });
+      shadedMatRef.current = shadedMat;
 
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#13161b');
-    sceneRef.current = scene;
+      const overhangMat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.5,
+        metalness: 0.05,
+        side: THREE.FrontSide,
+      });
+      overhangMatRef.current = overhangMat;
 
-    const width = container.clientWidth || 800;
-    const height = container.clientHeight || 600;
+      // Flower Mesh (Z-up geometry rotated -90° around X so Z-up maps to Y-up on build plate)
+      const flowerMesh = new THREE.Mesh(geometry, shadedMat);
+      flowerMesh.rotation.x = -Math.PI / 2;
+      flowerMesh.castShadow = true;
+      flowerMesh.receiveShadow = true;
+      scene.add(flowerMesh);
+      meshRef.current = flowerMesh;
 
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.5, 1200);
-    camera.position.set(78, 66, 86);
-    cameraRef.current = camera;
+      const wireMat = new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        wireframe: true,
+        transparent: true,
+        opacity: 0.16,
+        depthTest: true,
+      });
+      const wireMesh = new THREE.Mesh(geometry, wireMat);
+      wireMesh.rotation.x = -Math.PI / 2;
+      wireMesh.visible = false;
+      scene.add(wireMesh);
+      wireMeshRef.current = wireMesh;
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
-    container.appendChild(renderer.domElement);
+      const previewRoot = new THREE.Group();
+      previewRoot.rotation.x = -Math.PI / 2;
+      scene.add(previewRoot);
 
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.06;
-    controls.minDistance = 24;
-    controls.maxDistance = 900;
-    controls.target.set(0, 18, 0);
-    controls.autoRotate = autoRotateRef.current;
-    controls.autoRotateSpeed = 1.1;
-    fitCameraToGeometry(camera, controls, geometryRef.current, 'iso');
-    controlsRef.current = controls;
+      const previewMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(previewColor),
+        roughness: 0.45,
+        metalness: 0.04,
+        transparent: true,
+        opacity: 0.58,
+        depthWrite: true,
+      });
+      previewMatRef.current = previewMat;
 
-    // Studio lighting rig
-    const hemiLight = new THREE.HemisphereLight('#eef4ff', '#2b303a', 0.9);
-    scene.add(hemiLight);
+      const previewMesh = new THREE.Mesh(previewGeometry ?? geometry, previewMat);
+      previewMesh.visible = Boolean(previewGeometry);
+      previewMesh.position.set(...previewPosition);
+      previewMesh.rotation.set(...previewRotation);
+      previewRoot.add(previewMesh);
+      previewMeshRef.current = previewMesh;
 
-    const keyLight = new THREE.DirectionalLight('#fff8ee', 1.65);
-    keyLight.position.set(75, 130, 85);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.width = 2048;
-    keyLight.shadow.mapSize.height = 2048;
-    keyLight.shadow.camera.near = 20;
-    keyLight.shadow.camera.far = 360;
-    const d = 110;
-    keyLight.shadow.camera.left = -d;
-    keyLight.shadow.camera.right = d;
-    keyLight.shadow.camera.top = d;
-    keyLight.shadow.camera.bottom = -d;
-    keyLight.shadow.bias = -0.0005;
-    scene.add(keyLight);
-
-    const fillLight = new THREE.DirectionalLight('#b7d2f2', 0.65);
-    fillLight.position.set(-90, 55, -60);
-    scene.add(fillLight);
-
-    const rimLight = new THREE.DirectionalLight('#ffd7b5', 0.45);
-    rimLight.position.set(0, 40, -110);
-    scene.add(rimLight);
-
-    // 3D Printer Build Plate with Width & Length Markings
-    const plateGroup = new THREE.Group();
-    const plateMat = new THREE.MeshStandardMaterial({
-      color: '#1b1f26',
-      roughness: 0.88,
-      metalness: 0.12,
-      transparent: true,
-      opacity: 1,
-    });
-    plateMatRef.current = plateMat;
-
-    const shadowPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(bedSizeMm, bedSizeMm),
-      new THREE.ShadowMaterial({ opacity: 0.34 })
-    );
-    shadowPlane.rotation.x = -Math.PI / 2;
-    shadowPlane.position.y = 0.03;
-    shadowPlane.receiveShadow = true;
-    shadowPlaneRef.current = shadowPlane;
-
-    buildPlateWithMarkings(plateGroup, bedSizeMm, plateMat, shadowPlane);
-    scene.add(plateGroup);
-    buildPlateGroupRef.current = plateGroup;
-
-    // 3D Vertical Height Ruler
-    const rulerGroup = new THREE.Group();
-    scene.add(rulerGroup);
-    rulerGroupRef.current = rulerGroup;
-
-    // Materials
-    const shadedMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(filamentColor),
-      roughness: 0.42,
-      metalness: 0.06,
-      side: THREE.FrontSide,
-    });
-    shadedMatRef.current = shadedMat;
-
-    const overhangMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.5,
-      metalness: 0.05,
-      side: THREE.FrontSide,
-    });
-    overhangMatRef.current = overhangMat;
-
-    // Flower Mesh (Z-up geometry rotated -90° around X so Z-up maps to Y-up on build plate!)
-    const flowerMesh = new THREE.Mesh(geometry, shadedMat);
-    flowerMesh.rotation.x = -Math.PI / 2;
-    flowerMesh.castShadow = true;
-    flowerMesh.receiveShadow = true;
-    scene.add(flowerMesh);
-    meshRef.current = flowerMesh;
-
-    // Optional wireframe overlay
-    const wireMat = new THREE.MeshBasicMaterial({
-      color: '#ffffff',
-      wireframe: true,
-      transparent: true,
-      opacity: 0.16,
-      depthTest: true,
-    });
-    const wireMesh = new THREE.Mesh(geometry, wireMat);
-    wireMesh.rotation.x = -Math.PI / 2;
-    wireMesh.visible = false;
-    scene.add(wireMesh);
-    wireMeshRef.current = wireMesh;
-
-    // Optional ghost/preview mesh (e.g., flower preview on stem view) in CAD Z-up space
-    const previewRoot = new THREE.Group();
-    previewRoot.rotation.x = -Math.PI / 2;
-    scene.add(previewRoot);
-    const previewMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(previewColor),
-      roughness: 0.45,
-      metalness: 0.04,
-      transparent: true,
-      opacity: 0.58,
-      depthWrite: true,
-    });
-    previewMatRef.current = previewMat;
-    const previewMesh = new THREE.Mesh(previewGeometry ?? geometry, previewMat);
-    previewMesh.visible = Boolean(previewGeometry);
-    previewMesh.position.set(...previewPosition);
-    previewMesh.rotation.set(...previewRotation);
-    previewRoot.add(previewMesh);
-    previewMeshRef.current = previewMesh;
-
-    // Resize observer
-    const resizeObserver = new ResizeObserver(() => {
-      if (!container) return;
-      const w = container.clientWidth;
-      const h = container.clientHeight;
-      if (w > 0 && h > 0) {
-        camera.aspect = w / h;
-        camera.updateProjectionMatrix();
-        renderer.setSize(w, h);
-      }
-    });
-    resizeObserver.observe(container);
-
-    let rafId = 0;
-    const animate = () => {
-      rafId = requestAnimationFrame(animate);
-      controls.update();
-      // Make build plate transparent when viewing from below so bottom sockets are visible
-      const fromBelow = camera.position.y < -0.5;
-      plateMat.opacity = fromBelow ? 0.08 : 1;
-      plateMat.depthWrite = !fromBelow;
-      shadowPlane.visible = !fromBelow;
-      renderer.render(scene, camera);
-    };
-    animate();
-
-    return () => {
-      cancelAnimationFrame(rafId);
-      resizeObserver.disconnect();
-      controls.dispose();
-      shadedMat.dispose();
-      overhangMat.dispose();
-      wireMat.dispose();
-      previewMat.dispose();
-      plateMat.dispose();
-      disposeGroupResources(plateGroup);
-      disposeGroupResources(rulerGroup);
-      renderer.dispose();
-      if (renderer.domElement.parentNode === container) {
-        container.removeChild(renderer.domElement);
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+      return () => {
+        shadedMat.dispose();
+        overhangMat.dispose();
+        wireMat.dispose();
+        previewMat.dispose();
+      };
+    },
+  });
 
   // Update geometry and height ruler when parametric model regenerates
   useEffect(() => {
@@ -324,7 +215,8 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
         : undefined;
       buildHeightRuler(rulerGroupRef.current, objH, minX - 16, bounds);
     }
-  }, [geometry]);
+    requestRender();
+  }, [geometry, rulerGroupRef, requestRender]);
 
   // Update optional preview mesh (e.g. flower preview on stem view)
   useEffect(() => {
@@ -341,51 +233,40 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
     if (previewMatRef.current && previewColor) {
       previewMatRef.current.color.set(previewColor);
     }
-  }, [previewGeometry, previewColor, previewPosition, previewRotation]);
+    requestRender();
+  }, [previewGeometry, previewColor, previewPosition, previewRotation, requestRender]);
 
   // Update filament color
   useEffect(() => {
     if (shadedMatRef.current) {
       shadedMatRef.current.color.set(filamentColor);
+      requestRender();
     }
-  }, [filamentColor]);
+  }, [filamentColor, requestRender]);
 
   // Update shaded vs overhang heatmap mode
   useEffect(() => {
     if (meshRef.current && shadedMatRef.current && overhangMatRef.current) {
       meshRef.current.material = viewMode === 'overhang' ? overhangMatRef.current : shadedMatRef.current;
+      requestRender();
     }
-  }, [viewMode]);
+  }, [viewMode, requestRender]);
 
   // Update wireframe visibility
   useEffect(() => {
     if (wireMeshRef.current) {
       wireMeshRef.current.visible = showWireframe;
+      requestRender();
     }
-  }, [showWireframe]);
-
-  // Update build plate visibility and bed size markings
-  useEffect(() => {
-    if (buildPlateGroupRef.current && plateMatRef.current && shadowPlaneRef.current) {
-      buildPlateGroupRef.current.visible = showBuildPlate;
-      buildPlateWithMarkings(
-        buildPlateGroupRef.current,
-        bedSizeMm,
-        plateMatRef.current,
-        shadowPlaneRef.current
-      );
-    }
-    if (rulerGroupRef.current) {
-      rulerGroupRef.current.visible = showBuildPlate;
-    }
-  }, [showBuildPlate, bedSizeMm]);
+  }, [showWireframe, requestRender]);
 
   // Re-fit camera only when switching between designers (not when editing sliders)
   useEffect(() => {
     if (cameraRef.current && controlsRef.current) {
       fitCameraToGeometry(cameraRef.current, controlsRef.current, geometryRef.current, 'iso');
+      requestRender();
     }
-  }, [designerKey]);
+  }, [designerKey, cameraRef, controlsRef, requestRender]);
 
   // Handle camera preset requests (does not re-run when geometry changes)
   useEffect(() => {
@@ -396,6 +277,7 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
       geometryRef.current,
       cameraRequest.preset
     );
+    requestRender();
   }, [cameraRequest]);
 
   return <div ref={containerRef} className="viewport-canvas-host" />;

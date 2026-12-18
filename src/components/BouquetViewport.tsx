@@ -4,11 +4,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { BouquetPlacement, PrintPlatePart } from '../geometry/bouquetComposer';
 import { BouquetViewMode } from '../types/studio';
 import { CameraPreset } from './FlowerViewport';
-import {
-  buildHeightRuler,
-  buildPlateWithMarkings,
-  disposeGroupResources,
-} from '../utils/viewportGuides';
+import { buildHeightRuler } from '../utils/viewportGuides';
+import { useThreeViewport } from '../hooks/useThreeViewport';
 
 interface BouquetViewportProps {
   flowerGeometries: THREE.BufferGeometry[];
@@ -75,137 +72,75 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
   autoRotate,
   cameraRequest,
 }) => {
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const groupRef = useRef<THREE.Group | null>(null);
-  const gridRef = useRef<THREE.Group | null>(null);
-  const plateMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
-  const rulerRef = useRef<THREE.Group | null>(null);
-  const controlsRef = useRef<OrbitControls | null>(null);
-  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const lastViewModeRef = useRef<BouquetViewMode | null>(null);
   const initialCamSeqRef = useRef<number | null>(cameraRequest?.seq ?? null);
   const userInteractedRef = useRef(false);
 
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#0f1216');
-
-    const width = container.clientWidth || 800;
-    const height = container.clientHeight || 600;
-
-    const camera = new THREE.PerspectiveCamera(40, width / height, 1, 3000);
-    camera.position.set(190, 175, 230);
-    cameraRef.current = camera;
-
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
-    container.appendChild(renderer.domElement);
-
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.07;
-    controls.target.set(0, 100, 0);
-    controls.minDistance = 40;
-    controls.maxDistance = 1200;
-    controls.maxPolarAngle = Math.PI * 0.92;
-    controls.addEventListener('start', () => {
+  const {
+    containerRef,
+    cameraRef,
+    controlsRef,
+    rulerGroupRef,
+    requestRender,
+  } = useThreeViewport({
+    backgroundColor: '#0f1216',
+    camera: {
+      fov: 40,
+      near: 1,
+      far: 3000,
+      initialPosition: [190, 175, 230],
+    },
+    controls: {
+      dampingFactor: 0.07,
+      minDistance: 40,
+      maxDistance: 1200,
+      maxPolarAngle: Math.PI * 0.92,
+      target: [0, 100, 0],
+    },
+    lighting: {
+      hemisphere: { skyColor: '#f8fafc', groundColor: '#1e293b', intensity: 0.85 },
+      key: {
+        color: '#fff7ed',
+        intensity: 1.75,
+        position: [160, 320, 140],
+        shadowFrustum: 220,
+        shadowNear: 20,
+        shadowFar: 800,
+      },
+      fill: null,
+      rim: { color: '#bae6fd', intensity: 0.75, position: [-160, 180, -150] },
+    },
+    bedSizeMm,
+    showBuildPlate,
+    autoRotate,
+    useShadowPlane: false,
+    isCameraBelow: (camera) => camera.position.y < -0.5,
+    onControlsStart: () => {
       userInteractedRef.current = true;
-    });
-    controls.update();
-    controlsRef.current = controls;
-
-    scene.add(new THREE.HemisphereLight('#f8fafc', '#1e293b', 0.85));
-    const keyLight = new THREE.DirectionalLight('#fff7ed', 1.75);
-    keyLight.position.set(160, 320, 140);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(2048, 2048);
-    scene.add(keyLight);
-
-    const rimLight = new THREE.DirectionalLight('#bae6fd', 0.75);
-    rimLight.position.set(-160, 180, -150);
-    scene.add(rimLight);
-
-    const plateGroup = new THREE.Group();
-    const plateMat = new THREE.MeshStandardMaterial({
-      color: '#1b1f26',
-      roughness: 0.88,
-      metalness: 0.12,
-      transparent: true,
-      opacity: 1,
-    });
-    plateMatRef.current = plateMat;
-    buildPlateWithMarkings(plateGroup, bedSizeMm, plateMat);
-    scene.add(plateGroup);
-    gridRef.current = plateGroup;
-
-    const rulerGroup = new THREE.Group();
-    scene.add(rulerGroup);
-    rulerRef.current = rulerGroup;
-
-    const bouquetGroup = new THREE.Group();
-    bouquetGroup.rotation.x = -Math.PI / 2;
-    scene.add(bouquetGroup);
-    groupRef.current = bouquetGroup;
-
-    let animId = 0;
-    const animate = () => {
-      animId = requestAnimationFrame(animate);
-      controls.update();
-      const fromBelow = camera.position.y < -0.5;
-      plateMat.opacity = fromBelow ? 0.08 : 1;
-      plateMat.depthWrite = !fromBelow;
-      renderer.render(scene, camera);
-    };
-    animate();
-
-    const ro = new ResizeObserver(() => {
-      if (!container) return;
-      const w = container.clientWidth;
-      const h = container.clientHeight;
-      if (w > 0 && h > 0) {
-        camera.aspect = w / h;
-        camera.updateProjectionMatrix();
-        renderer.setSize(w, h);
-        if (!userInteractedRef.current && groupRef.current && groupRef.current.children.length > 0) {
-          fitBouquetCamera(camera, controls, groupRef.current, 'iso');
-        }
+    },
+    onResize: ({ camera, controls }) => {
+      if (!userInteractedRef.current && groupRef.current && groupRef.current.children.length > 0) {
+        fitBouquetCamera(camera, controls, groupRef.current, 'iso');
       }
-    });
-    ro.observe(container);
+    },
+    onInit: ({ scene }) => {
+      const bouquetGroup = new THREE.Group();
+      bouquetGroup.rotation.x = -Math.PI / 2;
+      scene.add(bouquetGroup);
+      groupRef.current = bouquetGroup;
 
-    return () => {
-      cancelAnimationFrame(animId);
-      ro.disconnect();
-      controls.dispose();
-      plateMat.dispose();
-      disposeGroupResources(plateGroup);
-      disposeGroupResources(rulerGroup);
-      renderer.dispose();
-      if (renderer.domElement.parentNode === container) {
-        container.removeChild(renderer.domElement);
-      }
-    };
-  }, []);
+      return () => {
+        clearBouquetGroup(bouquetGroup);
+      };
+    },
+  });
 
   useEffect(() => {
     const group = groupRef.current;
     if (!group) return;
 
-    while (group.children.length > 0) {
-      const child = group.children[0] as THREE.Mesh;
-      if (child.material && !Array.isArray(child.material)) {
-        child.material.dispose();
-      }
-      group.remove(child);
-    }
+    clearBouquetGroup(group);
 
     if (bouquetViewMode === 'print_plate') {
       for (const part of printPlateParts) {
@@ -259,10 +194,10 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
       });
     }
 
-    if (rulerRef.current) {
+    if (rulerGroupRef.current) {
       const box = new THREE.Box3().setFromObject(group);
       if (!box.isEmpty()) {
-        buildHeightRuler(rulerRef.current, box.max.y, box.min.x - 16, {
+        buildHeightRuler(rulerGroupRef.current, box.max.y, box.min.x - 16, {
           minX: box.min.x,
           maxX: box.max.x,
           minZ: box.min.z,
@@ -280,6 +215,8 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
       fitBouquetCamera(cameraRef.current, controlsRef.current, group, 'iso');
       lastViewModeRef.current = bouquetViewMode;
     }
+
+    requestRender();
   }, [
     flowerGeometries,
     flowerColors,
@@ -290,21 +227,12 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
     placements,
     bouquetViewMode,
     printPlateParts,
+    cameraRef,
+    containerRef,
+    controlsRef,
+    rulerGroupRef,
+    requestRender,
   ]);
-
-  useEffect(() => {
-    if (gridRef.current && plateMatRef.current) {
-      gridRef.current.visible = showBuildPlate;
-      buildPlateWithMarkings(gridRef.current, bedSizeMm, plateMatRef.current);
-    }
-    if (rulerRef.current) {
-      rulerRef.current.visible = showBuildPlate;
-    }
-  }, [showBuildPlate, bedSizeMm]);
-
-  useEffect(() => {
-    if (controlsRef.current) controlsRef.current.autoRotate = autoRotate;
-  }, [autoRotate]);
 
   useEffect(() => {
     if (!cameraRequest || !cameraRef.current || !controlsRef.current || !groupRef.current) return;
@@ -314,7 +242,25 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
     }
     initialCamSeqRef.current = null;
     fitBouquetCamera(cameraRef.current, controlsRef.current, groupRef.current, cameraRequest.preset);
-  }, [cameraRequest]);
+    requestRender();
+  }, [cameraRequest, cameraRef, controlsRef, requestRender]);
 
   return <div ref={containerRef} className="viewport-canvas-host" />;
 };
+
+function clearBouquetGroup(group: THREE.Group): void {
+  const disposedMaterials = new Set<THREE.Material>();
+  while (group.children.length > 0) {
+    const child = group.children[0] as THREE.Mesh;
+    if (child.material) {
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      for (const mat of materials) {
+        if (!disposedMaterials.has(mat)) {
+          disposedMaterials.add(mat);
+          mat.dispose();
+        }
+      }
+    }
+    group.remove(child);
+  }
+}
