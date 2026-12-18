@@ -17,6 +17,8 @@ export interface GeneratedStem {
   report: PrintabilityReport;
   uprightLengthMm: number;
   collarRadiusMm: number;
+  collarPosition: [number, number, number];
+  collarRotation: [number, number, number];
 }
 
 /**
@@ -349,11 +351,13 @@ export function getStemCollisionSamples(params: StemParams): StemCollisionPoint[
   // Leaf samples (base, mid, tip)
   const leafCount = Math.round(clamp(params.leafCount, 0, 8));
   const safeMax = params.supportFreeLock ? Math.max(15, params.maxOverhangDeg - 1.5) : 80;
-  const leafAngleRad = clamp(params.leafAngleDeg, 12, safeMax) * DEG2RAD;
 
   for (let l = 0; l < leafCount; l++) {
+    const ov = params.leafOverrides?.[l];
+    if (ov && ov.enabled === false) continue;
+
     const frac = (l + 0.6) / (leafCount + 0.4);
-    const t = lerp(0.24, 0.72, frac);
+    const t = clamp(ov?.heightRatio ?? lerp(0.24, 0.72, frac), 0.16, 0.84);
     const curveT = clamp((t - 0.05) / 0.9, 0, 1);
     const sCurve = Math.sin(curveT * Math.PI);
     const cx = params.curveAmount * length * 0.14 * sCurve * sCurve;
@@ -367,12 +371,14 @@ export function getStemCollisionSamples(params: StemParams): StemCollisionPoint[
     } else {
       az = l * Math.PI + l * 0.35;
     }
+    az += (ov?.azimuthOffsetDeg ?? 0) * DEG2RAD;
 
-    const lLen = params.leafLength * lerp(1.05, 0.78, frac);
-    const lWidth = params.leafWidth * lerp(1.05, 0.8, frac);
+    const lLen = ov?.length ?? params.leafLength * lerp(1.05, 0.78, frac);
+    const lWidth = ov?.width ?? params.leafWidth * lerp(1.05, 0.8, frac);
+    const lAngleRad = clamp(ov?.angleDeg ?? params.leafAngleDeg, 12, safeMax) * DEG2RAD;
     for (const u of [0.45, 0.85]) {
-      const distR = lLen * u * Math.sin(leafAngleRad);
-      const dz = lLen * u * Math.cos(leafAngleRad);
+      const distR = lLen * u * Math.sin(lAngleRad);
+      const dz = lLen * u * Math.cos(lAngleRad);
       pts.push({
         x: cx + (stemR + distR) * Math.cos(az),
         y: (stemR + distR) * Math.sin(az),
@@ -401,13 +407,11 @@ export function generateStem(
       : Math.max(stemR + 1, params.topCollarDiameter * 0.5);
 
   const res =
-    params.resolution === 'draft'
-      ? { segs: 23, steps: 28, leafNu: 11, leafNv: 6 }
-      : params.resolution === 'ultra_high'
-        ? { segs: 175, steps: 218, leafNu: 76, leafNv: 43 }
-        : params.resolution === 'high'
-          ? { segs: 45, steps: 57, leafNu: 20, leafNv: 11 }
-          : { segs: 34, steps: 40, leafNu: 14, leafNv: 8 };
+    params.resolution === 'ultra_high'
+      ? { segs: 175, steps: 218, leafNu: 76, leafNv: 43 }
+      : params.resolution === 'high'
+        ? { segs: 45, steps: 57, leafNu: 20, leafNv: 11 }
+        : { segs: 34, steps: 40, leafNu: 14, leafNv: 8 };
 
   const builder = createMeshBuilder();
   const centers: [number, number, number][] = [];
@@ -460,8 +464,11 @@ export function generateStem(
   const leafCount = Math.round(clamp(params.leafCount, 0, 8));
   const leafThick = Math.max(minAllowed, 1.4);
   for (let l = 0; l < leafCount; l++) {
+    const ov = params.leafOverrides?.[l];
+    if (ov && ov.enabled === false) continue;
+
     const frac = (l + 0.6) / (leafCount + 0.4);
-    const t = lerp(0.24, 0.72, frac);
+    const t = clamp(ov?.heightRatio ?? lerp(0.24, 0.72, frac), 0.16, 0.84);
     const idx = Math.min(res.steps, Math.round(t * res.steps));
     const [cx, cy, cz] = centers[idx];
     const rAtZ = radii[idx];
@@ -474,17 +481,18 @@ export function generateStem(
     } else {
       az = l * Math.PI + l * 0.35;
     }
+    az += (ov?.azimuthOffsetDeg ?? 0) * DEG2RAD;
 
     appendStemLeaf(builder, {
       ax: cx + rAtZ * 0.7 * Math.cos(az),
       ay: cy + rAtZ * 0.7 * Math.sin(az),
       az: cz,
       azimuthRad: az,
-      length: params.leafLength * lerp(1.05, 0.78, frac),
-      width: params.leafWidth * lerp(1.05, 0.8, frac),
+      length: ov?.length ?? params.leafLength * lerp(1.05, 0.78, frac),
+      width: ov?.width ?? params.leafWidth * lerp(1.05, 0.8, frac),
       thickness: leafThick,
-      angleDeg: params.leafAngleDeg,
-      curl: params.leafCurl,
+      angleDeg: ov?.angleDeg ?? params.leafAngleDeg,
+      curl: ov?.curl ?? params.leafCurl,
       supportFreeLock: params.supportFreeLock,
       maxOverhangDeg: params.maxOverhangDeg,
       nu: res.leafNu,
@@ -513,6 +521,9 @@ export function generateStem(
     );
   }
 
+  let collarPosition: [number, number, number] = [0, 0, length];
+  let collarRotation: [number, number, number] = [0, 0, 0];
+
   // Rotate for printing orientation (flat on bed or inverted collar-down for better adhesion)
   if (!forceUpright && params.printOrientation === 'flat') {
     let minZ = Infinity;
@@ -528,6 +539,8 @@ export function generateStem(
     for (let i = 2; i < builder.positions.length; i += 3) {
       builder.positions[i] += shiftZ;
     }
+    collarPosition = [0, -length, shiftZ];
+    collarRotation = [-Math.PI / 2, 0, 0];
   } else if (!forceUpright && params.printOrientation === 'collar_down') {
     let minZ = Infinity;
     for (let i = 0; i < builder.positions.length; i += 3) {
@@ -542,6 +555,8 @@ export function generateStem(
     for (let i = 2; i < builder.positions.length; i += 3) {
       builder.positions[i] += shiftZ;
     }
+    collarPosition = [0, 0, -length + shiftZ];
+    collarRotation = [Math.PI, 0, 0];
   }
 
   const { geometry, report } = buildAnalyzedGeometry(builder, {
@@ -557,5 +572,7 @@ export function generateStem(
     report,
     uprightLengthMm: length,
     collarRadiusMm: collarRadius,
+    collarPosition,
+    collarRotation,
   };
 }

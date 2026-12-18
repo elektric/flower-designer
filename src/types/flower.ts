@@ -6,7 +6,7 @@ export type ArrangementMode =
   | 'fibonacci_layers'
   | 'alternating'
   | 'spiral';
-export type MeshResolution = 'draft' | 'standard' | 'high' | 'ultra_high';
+export type MeshResolution = 'standard' | 'high' | 'ultra_high';
 
 export interface FlowerParams {
   // 3D Printer & Printability Constraints

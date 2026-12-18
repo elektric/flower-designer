@@ -10,8 +10,8 @@ import {
   Palette,
   Sparkles,
 } from 'lucide-react';
-import { MeshResolution, NozzleDiameter } from '../types/flower';
-import { StemLeafArrangement, StemOrientation, StemParams } from '../types/stem';
+import { NozzleDiameter } from '../types/flower';
+import { StemLeafArrangement, StemLeafOverride, StemOrientation, StemParams } from '../types/stem';
 import { FILAMENT_SWATCHES } from '../presets/flowerPresets';
 import { STEM_PRESETS } from '../presets/stemPresets';
 import { InfoTooltip, Section, SliderRow } from './FormControls';
@@ -20,6 +20,8 @@ interface StemControlPanelProps {
   params: StemParams;
   flowerBaseDiameter: number;
   activePresetId: string | null;
+  showFlowerPreview: boolean;
+  onToggleFlowerPreview: (show: boolean) => void;
   onChange: <K extends keyof StemParams>(key: K, value: StemParams[K]) => void;
   onSelectPreset: (presetId: string) => void;
 }
@@ -28,17 +30,14 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
   params,
   flowerBaseDiameter,
   activePresetId,
+  showFlowerPreview,
+  onToggleFlowerPreview,
   onChange,
   onSelectPreset,
 }) => {
   const [presetsOpen, setPresetsOpen] = useState(true);
+  const [selectedLeafIdx, setSelectedLeafIdx] = useState<number | null>(null);
   const nozzles: NozzleDiameter[] = [0.2, 0.4, 0.6, 0.8];
-  const resolutions: { value: MeshResolution; label: string }[] = [
-    { value: 'draft', label: 'Draft' },
-    { value: 'standard', label: 'Standard' },
-    { value: 'high', label: 'High' },
-    { value: 'ultra_high', label: 'Ultra High' },
-  ];
   const orientations: { value: StemOrientation; label: string }[] = [
     { value: 'upright', label: 'Upright' },
     { value: 'collar_down', label: 'Collar Down' },
@@ -179,30 +178,29 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
               ))}
             </div>
           </div>
-
-          <div className="param-row">
-            <div className="param-header">
-              <span className="param-label">
-                Mesh Resolution
-                <InfoTooltip text="Controls how smooth the exported 3D model is. Higher resolution makes rounder curves and larger files." />
-              </span>
-            </div>
-            <div className="segmented-group">
-              {resolutions.map((r) => (
-                <button
-                  key={r.value}
-                  type="button"
-                  className={`seg-btn ${params.resolution === r.value ? 'active' : ''}`}
-                  onClick={() => onChange('resolution', r.value)}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
-          </div>
         </Section>
 
         <Section title="Stem & Snap Joint" icon={<Puzzle size={14} />} defaultOpen={true}>
+          <div className="constraint-toggle-card">
+            <div className="constraint-toggle-info">
+              <div className="constraint-toggle-title">
+                <span>Preview Flower on Stem</span>
+                <InfoTooltip text="Shows a translucent preview of your active flower mounted on the stem collar so you can check proportions and leaf clearance." />
+              </div>
+              <p className="constraint-toggle-desc">
+                Displays your active flower on the collar (preview only, not included in Stem STL).
+              </p>
+            </div>
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={showFlowerPreview}
+                onChange={(e) => onToggleFlowerPreview(e.target.checked)}
+              />
+              <span className="switch-track" />
+            </label>
+          </div>
+
           <div className="constraint-toggle-card">
             <div className="constraint-toggle-info">
               <div className="constraint-toggle-title">
@@ -377,6 +375,143 @@ export const StemControlPanel: React.FC<StemControlPanelProps> = ({
                 tooltip="Bends the leaf tip upward (negative) or outward/drooping (positive)."
                 onChange={(v) => onChange('leafCurl', v)}
               />
+
+              <div className="individual-leaf-box">
+                <div className="param-header">
+                  <span className="param-label">
+                    Edit Individual Leaf
+                    <InfoTooltip text="Select any leaf (#1–#N) to customize its height, rotation, size, angle, or hide it independently." />
+                  </span>
+                  {params.leafOverrides && params.leafOverrides.some(Boolean) && (
+                    <button
+                      type="button"
+                      className="text-action-btn"
+                      onClick={() => {
+                        onChange('leafOverrides', []);
+                        setSelectedLeafIdx(null);
+                      }}
+                    >
+                      Reset All
+                    </button>
+                  )}
+                </div>
+                <div className="leaf-selector-row">
+                  {Array.from({ length: params.leafCount }, (_, idx) => {
+                    const ov = params.leafOverrides?.[idx];
+                    const isCustom = Boolean(ov && Object.keys(ov).length > 0);
+                    const isHidden = ov?.enabled === false;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        className={`seg-btn leaf-pill ${selectedLeafIdx === idx ? 'active' : ''} ${isCustom ? 'customized' : ''} ${isHidden ? 'disabled-leaf' : ''}`}
+                        onClick={() => setSelectedLeafIdx(selectedLeafIdx === idx ? null : idx)}
+                        title={`Customize Leaf ${idx + 1}${isHidden ? ' (Hidden)' : isCustom ? ' (Customized)' : ''}`}
+                      >
+                        L{idx + 1}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedLeafIdx !== null && selectedLeafIdx < params.leafCount && (() => {
+                  const idx = selectedLeafIdx;
+                  const frac = (idx + 0.6) / (params.leafCount + 0.4);
+                  const defaultHeightPct = Math.round((0.24 + (0.72 - 0.24) * frac) * 100);
+                  const defaultLen = Number((params.leafLength * (1.05 + (0.78 - 1.05) * frac)).toFixed(1));
+                  const defaultWidth = Number((params.leafWidth * (1.05 + (0.8 - 1.05) * frac)).toFixed(1));
+                  const ov = params.leafOverrides?.[idx] ?? {};
+
+                  const updateLeaf = (patch: Partial<StemLeafOverride>) => {
+                    const next = [...(params.leafOverrides ?? [])];
+                    next[idx] = { ...(next[idx] ?? {}), ...patch };
+                    onChange('leafOverrides', next);
+                  };
+                  const resetLeaf = () => {
+                    const next = [...(params.leafOverrides ?? [])];
+                    next[idx] = null;
+                    onChange('leafOverrides', next);
+                  };
+
+                  return (
+                    <div className="leaf-override-panel">
+                      <div className="leaf-override-header">
+                        <span>Leaf #{idx + 1}</span>
+                        <div className="leaf-override-actions">
+                          <label className="leaf-enable-toggle">
+                            <input
+                              type="checkbox"
+                              checked={ov.enabled !== false}
+                              onChange={(e) => updateLeaf({ enabled: e.target.checked })}
+                            />
+                            <span>Visible</span>
+                          </label>
+                          <button type="button" className="text-action-btn" onClick={resetLeaf}>
+                            Reset
+                          </button>
+                        </div>
+                      </div>
+                      {ov.enabled !== false && (
+                        <>
+                          <SliderRow
+                            label="Height on Stem"
+                            value={Math.round((ov.heightRatio ?? defaultHeightPct / 100) * 100)}
+                            min={16}
+                            max={84}
+                            step={2}
+                            unit="%"
+                            onChange={(v) => updateLeaf({ heightRatio: v / 100 })}
+                          />
+                          <SliderRow
+                            label="Rotation Offset"
+                            value={ov.azimuthOffsetDeg ?? 0}
+                            min={-180}
+                            max={180}
+                            step={5}
+                            unit="°"
+                            onChange={(v) => updateLeaf({ azimuthOffsetDeg: v })}
+                          />
+                          <SliderRow
+                            label="Leaf Length"
+                            value={ov.length ?? defaultLen}
+                            min={8}
+                            max={55}
+                            step={1}
+                            unit=" mm"
+                            onChange={(v) => updateLeaf({ length: v })}
+                          />
+                          <SliderRow
+                            label="Leaf Width"
+                            value={ov.width ?? defaultWidth}
+                            min={4}
+                            max={28}
+                            step={0.5}
+                            unit=" mm"
+                            onChange={(v) => updateLeaf({ width: v })}
+                          />
+                          <SliderRow
+                            label="Leaf Angle"
+                            value={ov.angleDeg ?? params.leafAngleDeg}
+                            min={15}
+                            max={params.supportFreeLock ? Math.max(20, params.maxOverhangDeg) : 65}
+                            step={1}
+                            unit="°"
+                            onChange={(v) => updateLeaf({ angleDeg: v })}
+                          />
+                          <SliderRow
+                            label="Leaf Curl"
+                            value={ov.curl ?? params.leafCurl}
+                            min={-0.3}
+                            max={0.4}
+                            step={0.02}
+                            onChange={(v) => updateLeaf({ curl: v })}
+                          />
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
             </>
           )}
 

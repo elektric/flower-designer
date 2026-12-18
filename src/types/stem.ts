@@ -3,6 +3,16 @@ import { MeshResolution, NozzleDiameter } from './flower';
 export type StemOrientation = 'upright' | 'collar_down' | 'flat';
 export type StemLeafArrangement = 'alternating' | 'spiral' | 'opposite';
 
+export interface StemLeafOverride {
+  enabled?: boolean;
+  heightRatio?: number; // 0.18..0.82 along stem
+  azimuthOffsetDeg?: number; // -180..180 deg offset from arrangement angle
+  length?: number; // mm (8..55)
+  width?: number; // mm (4..28)
+  angleDeg?: number; // 12..65 deg
+  curl?: number; // -0.4..0.5
+}
+
 export interface StemParams {
   // Printability
   nozzleDiameter: NozzleDiameter;
@@ -29,6 +39,7 @@ export interface StemParams {
   leafAngleDeg: number; // deg from vertical (18..65)
   leafCurl: number; // -0.3..0.4
   leafArrangement: StemLeafArrangement;
+  leafOverrides?: (StemLeafOverride | null)[];
 
   // Thorns
   thornCount: number; // 0..24

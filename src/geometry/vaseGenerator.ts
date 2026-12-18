@@ -211,17 +211,17 @@ export function generateVase(params: VaseParams): GeneratedVase {
   const wallThickness = Math.max(minAllowedWall, params.wallThickness);
   const height = clamp(params.height, 60, 260);
 
-  const res =
-    params.resolution === 'draft'
-      ? { zSteps: 45, radialSegs: 57 }
-      : params.resolution === 'ultra_high'
-        ? { zSteps: 395, radialSegs: 459 }
-        : params.resolution === 'high'
-          ? { zSteps: 102, radialSegs: 119 }
-          : { zSteps: 68, radialSegs: 85 };
+  const baseRes =
+    params.resolution === 'ultra_high'
+      ? { zSteps: 395, radialSegs: 459 }
+      : params.resolution === 'high'
+        ? { zSteps: 102, radialSegs: 119 }
+        : { zSteps: 68, radialSegs: 85 };
 
-  const zSteps = res.zSteps;
-  const radialSegs = res.radialSegs;
+  // Spiralize / Vase Mode prints a single continuous outer contour, so boost mesh density for smoother curves
+  const vaseBoost = params.spiralVaseMode ? 1.45 : 1.0;
+  const zSteps = Math.round(baseRes.zSteps * vaseBoost);
+  const radialSegs = Math.round(baseRes.radialSegs * vaseBoost);
 
   // 1. Compute base profile radii and enforce support-free overhang slope
   const baseProfileR = new Float64Array(zSteps + 1);

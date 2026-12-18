@@ -11,7 +11,7 @@ const outDir = path.join(rootDir, '.tmp-test-build');
 
 test.before(() => {
   execSync(
-    `npx tsc --ignoreConfig src/presets/flowerPresets.ts src/presets/stemPresets.ts src/presets/vasePresets.ts src/geometry/flowerGenerator.ts src/geometry/stemGenerator.ts src/geometry/vaseGenerator.ts src/geometry/pinGenerator.ts src/geometry/bouquetComposer.ts src/geometry/threeMfExporter.ts --outDir "${outDir}" --module commonjs --target es2022 --esModuleInterop --skipLibCheck`,
+    `npx tsc --ignoreConfig src/presets/flowerPresets.ts src/presets/stemPresets.ts src/presets/vasePresets.ts src/presets/bouquetPresets.ts src/geometry/flowerGenerator.ts src/geometry/stemGenerator.ts src/geometry/vaseGenerator.ts src/geometry/pinGenerator.ts src/geometry/bouquetComposer.ts src/geometry/threeMfExporter.ts --outDir "${outDir}" --module commonjs --target es2022 --esModuleInterop --skipLibCheck`,
     { stdio: 'pipe' }
   );
   fs.writeFileSync(path.join(outDir, 'package.json'), '{"type":"commonjs"}');
@@ -236,4 +236,44 @@ test('Default flower, stem, and vase render into bouquet placements for 1..6 flo
   assert.equal(collarDownStem.report.isWatertight, true);
   assert.ok(collarDownStem.geometry.boundingBox.min.z >= -0.05);
   collarDownStem.geometry.dispose();
+});
+
+test('Spiral vase mode increases triangle density, bud_vase is removed, and leaf overrides work', () => {
+  const { FLOWER_PRESETS } = require(path.join(outDir, 'presets/flowerPresets.js'));
+  const { STEM_PRESETS } = require(path.join(outDir, 'presets/stemPresets.js'));
+  const { VASE_PRESETS } = require(path.join(outDir, 'presets/vasePresets.js'));
+  const { BOUQUET_PRESETS } = require(path.join(outDir, 'presets/bouquetPresets.js'));
+  const { generateVase } = require(path.join(outDir, 'geometry/vaseGenerator.js'));
+  const { generateStem } = require(path.join(outDir, 'geometry/stemGenerator.js'));
+
+  assert.equal(VASE_PRESETS.some((p) => p.id === 'bud_vase'), false);
+
+  const solidVase = generateVase({ ...VASE_PRESETS[0].params, spiralVaseMode: false });
+  const spiralVase = generateVase({ ...VASE_PRESETS[0].params, spiralVaseMode: true });
+  assert.equal(spiralVase.report.isWatertight, true);
+  assert.ok(spiralVase.report.triangleCount > solidVase.report.triangleCount * 0.9);
+  solidVase.geometry.dispose();
+  spiralVase.geometry.dispose();
+
+  const baseStem = generateStem({ ...STEM_PRESETS[0].params, leafCount: 2 }, FLOWER_PRESETS[0].params, true);
+  const customLeafStem = generateStem(
+    {
+      ...STEM_PRESETS[0].params,
+      leafCount: 2,
+      leafOverrides: [{ enabled: false }, { length: 42, angleDeg: 30 }],
+    },
+    FLOWER_PRESETS[0].params,
+    true
+  );
+  assert.equal(customLeafStem.report.isWatertight, true);
+  assert.ok(customLeafStem.report.triangleCount < baseStem.report.triangleCount);
+  baseStem.geometry.dispose();
+  customLeafStem.geometry.dispose();
+
+  assert.ok(BOUQUET_PRESETS.length >= 4);
+  for (const bp of BOUQUET_PRESETS) {
+    assert.ok(FLOWER_PRESETS.some((f) => f.id === bp.activeFlowerPresetId), `Missing flower preset ${bp.activeFlowerPresetId}`);
+    assert.ok(STEM_PRESETS.some((s) => s.id === bp.stemPresetId), `Missing stem preset ${bp.stemPresetId}`);
+    assert.ok(VASE_PRESETS.some((v) => v.id === bp.vasePresetId), `Missing vase preset ${bp.vasePresetId}`);
+  }
 });

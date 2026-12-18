@@ -677,13 +677,11 @@ export function generateFlower(params: FlowerParams): GeneratedFlower {
   const effectivePetalThickness = Math.max(minAllowedThickness, params.petalThickness * s);
 
   const resConfig =
-    params.resolution === 'draft'
-      ? { nu: 14, nv: 9, latheSeg: 45, seedLon: 11, seedLat: 6 }
-      : params.resolution === 'ultra_high'
-        ? { nu: 121, nv: 66, latheSeg: 350, seedLon: 66, seedLat: 33 }
-        : params.resolution === 'high'
-          ? { nu: 31, nv: 17, latheSeg: 90, seedLon: 17, seedLat: 9 }
-          : { nu: 23, nv: 11, latheSeg: 68, seedLon: 14, seedLat: 7 };
+    params.resolution === 'ultra_high'
+      ? { nu: 121, nv: 66, latheSeg: 350, seedLon: 66, seedLat: 33 }
+      : params.resolution === 'high'
+        ? { nu: 31, nv: 17, latheSeg: 90, seedLon: 17, seedLat: 9 }
+        : { nu: 23, nv: 11, latheSeg: 68, seedLon: 14, seedLat: 7 };
 
   const builder = createMeshBuilder();
 

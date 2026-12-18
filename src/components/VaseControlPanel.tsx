@@ -10,7 +10,7 @@ import {
   Palette,
   Waves,
 } from 'lucide-react';
-import { MeshResolution, NozzleDiameter } from '../types/flower';
+import { NozzleDiameter } from '../types/flower';
 import { VaseParams, VaseSurfaceStyle } from '../types/vase';
 import { FILAMENT_SWATCHES } from '../presets/flowerPresets';
 import { VASE_PRESETS } from '../presets/vasePresets';
@@ -33,12 +33,6 @@ export const VaseControlPanel: React.FC<VaseControlPanelProps> = ({
   const [presetsOpen, setPresetsOpen] = useState(true);
   const minWall = Number((params.nozzleDiameter * 2).toFixed(2));
   const nozzles: NozzleDiameter[] = [0.2, 0.4, 0.6, 0.8];
-  const resolutions: { value: MeshResolution; label: string }[] = [
-    { value: 'draft', label: 'Draft' },
-    { value: 'standard', label: 'Standard' },
-    { value: 'high', label: 'High' },
-    { value: 'ultra_high', label: 'Ultra High' },
-  ];
   const surfaceStyles: { value: VaseSurfaceStyle; label: string }[] = [
     { value: 'smooth', label: 'Smooth' },
     { value: 'spiral_ribs', label: 'Spiral Ribs' },
@@ -144,11 +138,11 @@ export const VaseControlPanel: React.FC<VaseControlPanelProps> = ({
           <div className="constraint-toggle-card">
             <div className="constraint-toggle-info">
               <div className="constraint-toggle-title">
-                <span>Spiral Vase Mode (Solid Shell)</span>
-                <InfoTooltip text="Outputs a solid outer shape for your slicer's 'Spiralize Outer Contour' / Vase Mode (prints a single continuous spiral wall). Turn off for sturdy thick walls." />
+                <span>Spiral Vase Mode (Any Vase)</span>
+                <InfoTooltip text="Enable on any vase preset or custom shape to output a solid outer volume for your slicer's 'Spiralize Outer Contour' / Vase Mode." />
               </div>
               <p className="constraint-toggle-desc">
-                Outputs a solid outer volume for slicer &ldquo;Spiralize Outer Contour&rdquo;. Turn off for thick hollow walls.
+                Any vase can be printed in Vase Mode: outputs a solid outer shell for slicer &ldquo;Spiralize Outer Contour&rdquo;.
               </p>
             </div>
             <label className="switch">
@@ -223,27 +217,6 @@ export const VaseControlPanel: React.FC<VaseControlPanelProps> = ({
                   onClick={() => onChange('nozzleDiameter', n)}
                 >
                   {n}mm
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="param-row">
-            <div className="param-header">
-              <span className="param-label">
-                Mesh Resolution
-                <InfoTooltip text="Controls how smooth the exported 3D model is. Ultra High gives ultra-fine curves for large prints." />
-              </span>
-            </div>
-            <div className="segmented-group">
-              {resolutions.map((r) => (
-                <button
-                  key={r.value}
-                  type="button"
-                  className={`seg-btn ${params.resolution === r.value ? 'active' : ''}`}
-                  onClick={() => onChange('resolution', r.value)}
-                >
-                  {r.label}
                 </button>
               ))}
             </div>
@@ -430,38 +403,6 @@ export const VaseControlPanel: React.FC<VaseControlPanelProps> = ({
             <div className="param-hint" style={{ marginTop: 4 }}>
               Using your custom drawn outline above. Switch pattern here to return to a round pattern.
             </div>
-          )}
-
-          <div className="constraint-toggle-card" style={{ marginTop: 10 }}>
-            <div className="constraint-toggle-info">
-              <div className="constraint-toggle-title">
-                <span>Smooth Remesh</span>
-                <InfoTooltip text="Subdivides and smooths the 3D mesh without shrinking it, softening sharp corners on drawn shapes or Voronoi cells." />
-              </div>
-              <p className="constraint-toggle-desc">
-                Subdivides and Taubin-smooths the vase mesh to soften sharp edges and facets.
-              </p>
-            </div>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={params.smoothRemesh}
-                onChange={(e) => onChange('smoothRemesh', e.target.checked)}
-              />
-              <span className="switch-track" />
-            </label>
-          </div>
-
-          {params.smoothRemesh && (
-            <SliderRow
-              label="Smoothing Passes"
-              value={params.smoothPasses}
-              min={1}
-              max={5}
-              step={1}
-              tooltip="More passes produce softer, rounder transitions."
-              onChange={(v) => onChange('smoothPasses', v)}
-            />
           )}
         </Section>
 

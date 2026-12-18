@@ -20,6 +20,10 @@ interface FlowerViewportProps {
   cameraRequest: { preset: CameraPreset; seq: number } | null;
   designerKey?: string;
   bedSizeMm?: number;
+  previewGeometry?: THREE.BufferGeometry;
+  previewColor?: string;
+  previewPosition?: [number, number, number];
+  previewRotation?: [number, number, number];
 }
 
 function fitCameraToGeometry(
@@ -73,6 +77,10 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
   cameraRequest,
   designerKey = 'default',
   bedSizeMm = 220,
+  previewGeometry,
+  previewColor = '#d66d84',
+  previewPosition = [0, 0, 0],
+  previewRotation = [0, 0, 0],
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -80,6 +88,8 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
   const controlsRef = useRef<OrbitControls | null>(null);
   const meshRef = useRef<THREE.Mesh | null>(null);
   const wireMeshRef = useRef<THREE.Mesh | null>(null);
+  const previewMeshRef = useRef<THREE.Mesh | null>(null);
+  const previewMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const buildPlateGroupRef = useRef<THREE.Group | null>(null);
   const plateMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const shadowPlaneRef = useRef<THREE.Mesh | null>(null);
@@ -231,6 +241,26 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
     scene.add(wireMesh);
     wireMeshRef.current = wireMesh;
 
+    // Optional ghost/preview mesh (e.g., flower preview on stem view) in CAD Z-up space
+    const previewRoot = new THREE.Group();
+    previewRoot.rotation.x = -Math.PI / 2;
+    scene.add(previewRoot);
+    const previewMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(previewColor),
+      roughness: 0.45,
+      metalness: 0.04,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: true,
+    });
+    previewMatRef.current = previewMat;
+    const previewMesh = new THREE.Mesh(previewGeometry ?? geometry, previewMat);
+    previewMesh.visible = Boolean(previewGeometry);
+    previewMesh.position.set(...previewPosition);
+    previewMesh.rotation.set(...previewRotation);
+    previewRoot.add(previewMesh);
+    previewMeshRef.current = previewMesh;
+
     // Resize observer
     const resizeObserver = new ResizeObserver(() => {
       if (!container) return;
@@ -264,6 +294,7 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
       shadedMat.dispose();
       overhangMat.dispose();
       wireMat.dispose();
+      previewMat.dispose();
       plateMat.dispose();
       disposeGroupResources(plateGroup);
       disposeGroupResources(rulerGroup);
@@ -288,9 +319,29 @@ export const FlowerViewport: React.FC<FlowerViewportProps> = ({
       const b = geometry.boundingBox;
       const objH = b ? b.max.z - b.min.z : 40;
       const minX = b ? b.min.x : -30;
-      buildHeightRuler(rulerGroupRef.current, objH, minX - 16);
+      const bounds = b
+        ? { minX: b.min.x, maxX: b.max.x, minZ: -b.max.y, maxZ: -b.min.y }
+        : undefined;
+      buildHeightRuler(rulerGroupRef.current, objH, minX - 16, bounds);
     }
   }, [geometry]);
+
+  // Update optional preview mesh (e.g. flower preview on stem view)
+  useEffect(() => {
+    if (previewMeshRef.current) {
+      if (previewGeometry) {
+        previewMeshRef.current.geometry = previewGeometry;
+        previewMeshRef.current.visible = true;
+        previewMeshRef.current.position.set(...previewPosition);
+        previewMeshRef.current.rotation.set(...previewRotation);
+      } else {
+        previewMeshRef.current.visible = false;
+      }
+    }
+    if (previewMatRef.current && previewColor) {
+      previewMatRef.current.color.set(previewColor);
+    }
+  }, [previewGeometry, previewColor, previewPosition, previewRotation]);
 
   // Update filament color
   useEffect(() => {

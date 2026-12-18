@@ -35,6 +35,7 @@ import {
 import { FILAMENT_SWATCHES, FLOWER_PRESETS } from './presets/flowerPresets';
 import { STEM_PRESETS } from './presets/stemPresets';
 import { VASE_PRESETS } from './presets/vasePresets';
+import { BOUQUET_PRESETS } from './presets/bouquetPresets';
 import { generateFlower, GeneratedFlower } from './geometry/flowerGenerator';
 import { generateStem, getStemCollisionSamples } from './geometry/stemGenerator';
 import { generateVase } from './geometry/vaseGenerator';
@@ -55,6 +56,7 @@ import { VaseControlPanel } from './components/VaseControlPanel';
 import { BouquetControlPanel } from './components/BouquetControlPanel';
 import { BouquetViewport } from './components/BouquetViewport';
 import { PrintabilityHUD } from './components/PrintabilityHUD';
+import { MeshQualityWidget } from './components/MeshQualityWidget';
 import { HomePage } from './components/HomePage';
 
 const FLOW_ORDER: StudioView[] = ['flower', 'stem', 'vase', 'bouquet'];
@@ -120,6 +122,37 @@ export const App: React.FC = () => {
   );
   const [exportToast, setExportToast] = useState<string | null>(null);
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
+  const [showFlowerPreviewOnStem, setShowFlowerPreviewOnStem] = useState(true);
+  const [activeBouquetPresetId, setActiveBouquetPresetId] = useState<string | null>(null);
+  const [panelWidth, setPanelWidth] = useState<number>(380);
+  const [isResizingPanel, setIsResizingPanel] = useState(false);
+
+  const handlePanelResizeStart = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startWidth = panelWidth;
+      setIsResizingPanel(true);
+
+      const onMove = (ev: PointerEvent) => {
+        const maxW = Math.max(320, Math.min(580, window.innerWidth - 340));
+        const nextW = Math.round(Math.min(maxW, Math.max(280, startWidth + (ev.clientX - startX))));
+        setPanelWidth(nextW);
+      };
+
+      const onUp = () => {
+        setIsResizingPanel(false);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [panelWidth]
+  );
 
   // Auto-save active session to localStorage
   useEffect(() => {
@@ -228,6 +261,26 @@ export const App: React.FC = () => {
     return maxR;
   }, [generatedFlower.report, overrideFlowerMap]);
 
+  const slotFlowerMetrics = useMemo(() => {
+    const overrides = bouquetParams.slotOverrides ?? [];
+    return Array.from({ length: bouquetParams.flowerCount }, (_, i) => {
+      const ov = overrides[i];
+      if (ov && ov.presetId !== 'active') {
+        const hit = overrideFlowerMap.get(ov.presetId);
+        if (hit) {
+          return {
+            radius: Math.max(hit.report.widthMm, hit.report.depthMm) * 0.5,
+            height: hit.report.heightMm,
+          };
+        }
+      }
+      return {
+        radius: Math.max(generatedFlower.report.widthMm, generatedFlower.report.depthMm) * 0.5,
+        height: generatedFlower.report.heightMm,
+      };
+    });
+  }, [bouquetParams.slotOverrides, bouquetParams.flowerCount, overrideFlowerMap, generatedFlower.report]);
+
   const bouquetLayout = useMemo(
     () =>
       analyzeAndComputeBouquetPlacements(bouquetParams, {
@@ -240,6 +293,8 @@ export const App: React.FC = () => {
         stemSamples: stemCollisionSamples,
         flowerRadiusMm: maxSlotFlowerRadius,
         flowerHeightMm: generatedFlower.report.heightMm,
+        slotFlowerRadiiMm: slotFlowerMetrics.map((m) => m.radius),
+        slotFlowerHeightsMm: slotFlowerMetrics.map((m) => m.height),
       }),
     [
       bouquetParams,
@@ -252,6 +307,7 @@ export const App: React.FC = () => {
       stemCollisionSamples,
       maxSlotFlowerRadius,
       generatedFlower.report.heightMm,
+      slotFlowerMetrics,
     ]
   );
   const bouquetPlacements = bouquetLayout.placements;
@@ -481,9 +537,36 @@ export const App: React.FC = () => {
   const handleBouquetChange = useCallback(
     <K extends keyof BouquetParams>(key: K, value: BouquetParams[K]) => {
       setBouquetParams((prev) => ({ ...prev, [key]: value }));
+      setActiveBouquetPresetId(null);
     },
     []
   );
+
+  const handleSelectBouquetPreset = useCallback((presetId: string) => {
+    const found = BOUQUET_PRESETS.find((p) => p.id === presetId);
+    if (!found) return;
+    setBouquetParams({
+      ...found.params,
+      slotOverrides: found.params.slotOverrides?.map((s) => (s ? { ...s } : null)) ?? [],
+    });
+    setActiveBouquetPresetId(found.id);
+
+    const flowerPreset = FLOWER_PRESETS.find((p) => p.id === found.activeFlowerPresetId);
+    if (flowerPreset) {
+      setFlowerParams({ ...flowerPreset.params });
+      setActivePresetId(flowerPreset.id);
+    }
+    const stemPreset = STEM_PRESETS.find((p) => p.id === found.stemPresetId);
+    if (stemPreset) {
+      setStemParams({ ...stemPreset.params });
+      setActiveStemPresetId(stemPreset.id);
+    }
+    const vasePreset = VASE_PRESETS.find((p) => p.id === found.vasePresetId);
+    if (vasePreset) {
+      setVaseParams({ ...vasePreset.params });
+      setActiveVasePresetId(vasePreset.id);
+    }
+  }, []);
 
   const handleUpdateSlotOverride = useCallback(
     (slotIndex: number, override: BouquetSlotOverride | null) => {
@@ -492,6 +575,7 @@ export const App: React.FC = () => {
         nextSlots[slotIndex] = override;
         return { ...prev, slotOverrides: nextSlots };
       });
+      setActiveBouquetPresetId(null);
     },
     []
   );
@@ -562,6 +646,67 @@ export const App: React.FC = () => {
     });
     setActivePresetId(null);
   }, []);
+
+  const handleRandomizeStem = useCallback(() => {
+    const rand = (min: number, max: number) => min + Math.random() * (max - min);
+    const randInt = (min: number, max: number) => Math.floor(rand(min, max + 1));
+    const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+
+    setStemParams((prev) => ({
+      ...prev,
+      length: randInt(95, 195),
+      stemDiameter: Number(rand(5, 9).toFixed(1)),
+      curveAmount: Number(rand(-0.28, 0.28).toFixed(2)),
+      leafCount: randInt(0, 6),
+      leafLength: randInt(16, 36),
+      leafWidth: Number(rand(8, 17).toFixed(1)),
+      leafAngleDeg: randInt(24, prev.supportFreeLock ? Math.max(26, prev.maxOverhangDeg - 2) : 55),
+      leafCurl: Number(rand(-0.15, 0.28).toFixed(2)),
+      leafArrangement: pick(['alternating', 'spiral', 'opposite']),
+      leafOverrides: [],
+      thornCount: randInt(0, 14),
+      thornSize: Number(rand(2.5, 5.5).toFixed(1)),
+      thornSharpness: Number(rand(0.45, 0.9).toFixed(2)),
+      filamentColor: pick(['#7fa18b', '#5d826b', '#4d6f5b', '#6c7a89', '#efeae0']),
+    }));
+    setActiveStemPresetId(null);
+  }, []);
+
+  const handleRandomizeVase = useCallback(() => {
+    const rand = (min: number, max: number) => min + Math.random() * (max - min);
+    const randInt = (min: number, max: number) => Math.floor(rand(min, max + 1));
+    const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+
+    const baseDiameter = randInt(48, 84);
+    const bellyDiameter = randInt(Math.max(baseDiameter + 10, 68), 116);
+    const neckDiameter = randInt(34, Math.min(72, bellyDiameter - 10));
+
+    setVaseParams((prev) => ({
+      ...prev,
+      height: randInt(115, 200),
+      baseDiameter,
+      bellyDiameter,
+      bellyHeightRatio: Number(rand(0.28, 0.62).toFixed(2)),
+      neckDiameter,
+      rimFlare: randInt(2, 14),
+      surfaceStyle: pick(['smooth', 'spiral_ribs', 'wavy', 'voronoi']),
+      ribCount: randInt(8, 22),
+      ribDepth: Number(rand(1.0, 3.4).toFixed(1)),
+      twistDeg: randInt(-135, 135),
+      waveAmp: Number(rand(1.2, 4.2).toFixed(1)),
+      waveFreq: randInt(2, 5),
+      voronoiCells: randInt(20, 48),
+      voronoiDepth: Number(rand(1.2, 2.8).toFixed(1)),
+      filamentColor: pick(FILAMENT_SWATCHES).hex,
+    }));
+    setActiveVasePresetId(null);
+  }, []);
+
+  const handleRandomizeActive = useCallback(() => {
+    if (activeView === 'flower') handleRandomizeFlower();
+    else if (activeView === 'stem') handleRandomizeStem();
+    else if (activeView === 'vase') handleRandomizeVase();
+  }, [activeView, handleRandomizeFlower, handleRandomizeStem, handleRandomizeVase]);
 
   const handleExportPart = useCallback(
     (part: 'flower' | 'stem' | 'vase' | 'pin') => {
@@ -821,12 +966,12 @@ export const App: React.FC = () => {
               <ArrowRight size={14} />
             </button>
           )}
-          {activeView === 'flower' && (
+          {(activeView === 'flower' || activeView === 'stem' || activeView === 'vase') && (
             <button
               type="button"
               className="btn-secondary"
-              onClick={handleRandomizeFlower}
-              title="Generate a random 3D-printable flower"
+              onClick={handleRandomizeActive}
+              title={`Generate a random 3D-printable ${activeView}`}
             >
               <Shuffle size={14} />
               <span>Randomize</span>
@@ -860,7 +1005,10 @@ export const App: React.FC = () => {
       {activeView === 'home' ? (
         <HomePage onSelectView={handleSelectView} />
       ) : (
-        <main className="workspace">
+        <main
+          className={`workspace ${isResizingPanel ? 'is-resizing' : ''}`}
+          style={{ '--panel-width': `${panelWidth}px` } as React.CSSProperties}
+        >
           {activeView === 'flower' && (
             <ControlPanel
               params={flowerParams}
@@ -877,6 +1025,8 @@ export const App: React.FC = () => {
               params={stemParams}
               flowerBaseDiameter={flowerParams.baseDiameter}
               activePresetId={activeStemPresetId}
+              showFlowerPreview={showFlowerPreviewOnStem}
+              onToggleFlowerPreview={setShowFlowerPreviewOnStem}
               onChange={handleStemChange}
               onSelectPreset={handleSelectStemPreset}
             />
@@ -892,6 +1042,7 @@ export const App: React.FC = () => {
           {activeView === 'bouquet' && (
             <BouquetControlPanel
               bouquet={bouquetParams}
+              activeBouquetPresetId={activeBouquetPresetId}
               bouquetViewMode={bouquetViewMode}
               exportMode={combinedExportMode}
               bedSizeMm={bedSizeMm}
@@ -903,6 +1054,7 @@ export const App: React.FC = () => {
               spiralVaseMode={vaseParams.spiralVaseMode}
               warnings={bouquetLayout.warnings}
               onChangeBouquet={handleBouquetChange}
+              onSelectBouquetPreset={handleSelectBouquetPreset}
               onChangeBouquetViewMode={setBouquetViewMode}
               onChangeExportMode={setCombinedExportMode}
               onChangeBedSize={setBedSizeMm}
@@ -912,6 +1064,16 @@ export const App: React.FC = () => {
               onExport3MF={handleExport3MF}
             />
           )}
+
+          <div
+            className="panel-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize left control panel"
+            title="Drag to resize panel (double-click to reset)"
+            onPointerDown={handlePanelResizeStart}
+            onDoubleClick={() => setPanelWidth(380)}
+          />
 
           <section className="viewport-area">
             {activeView === 'bouquet' ? (
@@ -942,6 +1104,33 @@ export const App: React.FC = () => {
                   cameraRequest={cameraRequest}
                   designerKey={activeView}
                   bedSizeMm={bedSizeMm}
+                  previewGeometry={
+                    activeView === 'stem' && showFlowerPreviewOnStem
+                      ? generatedFlower.geometry
+                      : undefined
+                  }
+                  previewColor={flowerParams.filamentColor}
+                  previewPosition={generatedStem.collarPosition}
+                  previewRotation={generatedStem.collarRotation}
+                />
+                <MeshQualityWidget
+                  resolution={
+                    activeView === 'flower'
+                      ? flowerParams.resolution
+                      : activeView === 'stem'
+                        ? stemParams.resolution
+                        : vaseParams.resolution
+                  }
+                  onChangeResolution={(res) => {
+                    if (activeView === 'flower') handleFlowerChange('resolution', res);
+                    else if (activeView === 'stem') handleStemChange('resolution', res);
+                    else if (activeView === 'vase') handleVaseChange('resolution', res);
+                  }}
+                  showSmoothRemesh={activeView === 'vase'}
+                  smoothRemesh={vaseParams.smoothRemesh}
+                  smoothPasses={vaseParams.smoothPasses}
+                  onChangeSmoothRemesh={(v) => handleVaseChange('smoothRemesh', v)}
+                  onChangeSmoothPasses={(v) => handleVaseChange('smoothPasses', v)}
                 />
                 <PrintabilityHUD
                   report={activeSingleReport}

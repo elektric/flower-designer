@@ -83,13 +83,11 @@ export function generateConnectorPin(
   const gapHalf = clamp(pegR * 0.16, 0.35, 0.65);
 
   const radialSegs =
-    resolution === 'draft'
-      ? 32
-      : resolution === 'ultra_high'
-        ? 960
-        : resolution === 'high'
-          ? 64
-          : 48;
+    resolution === 'ultra_high'
+      ? 960
+      : resolution === 'high'
+        ? 64
+        : 48;
   const halfSegs = Math.max(6, Math.floor(radialSegs / 2));
 
   const builder = createMeshBuilder();
