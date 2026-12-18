@@ -1,14 +1,54 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, HelpCircle, Lock } from 'lucide-react';
 
-export const InfoTooltip: React.FC<{ text: string }> = ({ text }) => (
-  <span className="info-tip-wrap" tabIndex={0} aria-label={text}>
-    <HelpCircle size={12} className="info-tip-icon" />
-    <span className="info-tip-bubble" role="tooltip">
-      {text}
+export const InfoTooltip: React.FC<{ text: string }> = ({ text }) => {
+  const wrapRef = useRef<HTMLSpanElement | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; placeAbove: boolean } | null>(null);
+
+  const show = () => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const bubbleW = 240;
+    const margin = 12;
+    const left = Math.min(
+      Math.max(margin, rect.left - 8),
+      window.innerWidth - bubbleW - margin
+    );
+    const placeAbove = rect.bottom + 110 > window.innerHeight;
+    const top = placeAbove ? rect.top - 8 : rect.bottom + 6;
+    setPos({ left, top, placeAbove });
+  };
+
+  const hide = () => setPos(null);
+
+  return (
+    <span
+      ref={wrapRef}
+      className="info-tip-wrap"
+      tabIndex={0}
+      aria-label={text}
+      onMouseEnter={show}
+      onMouseLeave={hide}
+      onFocus={show}
+      onBlur={hide}
+    >
+      <HelpCircle size={12} className="info-tip-icon" />
+      {pos && (
+        <span
+          className={`info-tip-bubble visible ${pos.placeAbove ? 'above' : ''}`}
+          role="tooltip"
+          style={{
+            left: `${pos.left}px`,
+            top: `${pos.top}px`,
+          }}
+        >
+          {text}
+        </span>
+      )}
     </span>
-  </span>
-);
+  );
+};
 
 export interface SliderRowProps {
   label: string;
@@ -35,7 +75,12 @@ export const SliderRow: React.FC<SliderRowProps> = ({
   locked = false,
   onChange,
 }) => {
-  const displayVal = Number.isInteger(step) ? value.toFixed(0) : value.toFixed(step < 0.1 ? 2 : 1);
+  const decimals = Number.isInteger(step) ? 0 : step < 0.1 ? 2 : 1;
+  const displayVal = value.toFixed(decimals);
+  const clampStep = (next: number) => {
+    const clamped = Math.min(max, Math.max(min, next));
+    return Number(clamped.toFixed(Math.max(decimals, 2)));
+  };
   return (
     <div className="param-row">
       <div className="param-header">
@@ -49,15 +94,37 @@ export const SliderRow: React.FC<SliderRowProps> = ({
           {unit}
         </span>
       </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={Math.min(max, Math.max(min, value))}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="param-slider"
-      />
+      <div className="slider-stepper-row">
+        <button
+          type="button"
+          className="slider-step-btn"
+          onClick={() => onChange(clampStep(value - step))}
+          disabled={value <= min + 1e-9}
+          title={`Decrease ${label} by ${step}${unit}`}
+          aria-label={`Decrease ${label}`}
+        >
+          −
+        </button>
+        <input
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={Math.min(max, Math.max(min, value))}
+          onChange={(e) => onChange(parseFloat(e.target.value))}
+          className="param-slider"
+        />
+        <button
+          type="button"
+          className="slider-step-btn"
+          onClick={() => onChange(clampStep(value + step))}
+          disabled={value >= max - 1e-9}
+          title={`Increase ${label} by ${step}${unit}`}
+          aria-label={`Increase ${label}`}
+        >
+          +
+        </button>
+      </div>
       {hint && <div className="param-hint">{hint}</div>}
     </div>
   );

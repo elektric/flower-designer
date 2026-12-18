@@ -24,6 +24,8 @@ export interface BouquetPlacementOptions {
   stemSamples?: StemCollisionPoint[];
   flowerRadiusMm?: number;
   flowerHeightMm?: number;
+  slotFlowerRadiiMm?: number[];
+  slotFlowerHeightsMm?: number[];
 }
 
 function sampleVaseInnerRadius(
@@ -140,9 +142,18 @@ export function analyzeAndComputeBouquetPlacements(
   const stemCurve = opts.stemCurveAmount ?? 0;
   const flowerR = opts.flowerRadiusMm ?? 30;
   const flowerH = opts.flowerHeightMm ?? 34;
+  const slotRadii = Array.from(
+    { length: count },
+    (_, i) => opts.slotFlowerRadiiMm?.[i] ?? flowerR
+  );
+  const slotHeights = Array.from(
+    { length: count },
+    (_, i) => opts.slotFlowerHeightsMm?.[i] ?? flowerH
+  );
   const localSamples = opts.stemSamples ?? defaultShaftSamples(stemLen, stemR, stemCurve);
 
   const maxTiltRad = (16 + 26 * bouquet.spread) * DEG2RAD;
+  const hardMaxTiltRad = Math.max(maxTiltRad, 48 * DEG2RAD);
   const maxNeckR = Math.max(0, neckInnerR - stemR - 1.2);
   const hasCenter = count >= 4;
 
@@ -180,8 +191,9 @@ export function analyzeAndComputeBouquetPlacements(
     });
   }
 
-  const minFlowerHorizDist = flowerR * 1.82;
-  const minFlowerVertDist = flowerH * 0.88;
+  // Allow at most ~8% radial overlap (5-10% tolerance) between neighboring flower heads
+  const overlapFactor = 0.92;
+  const vertFactor = 0.44;
 
   // 2. Optimize each stem's self-spin (12 angles) to tuck leaves away from vase walls
   for (let i = 0; i < count; i++) {
@@ -210,39 +222,58 @@ export function analyzeAndComputeBouquetPlacements(
   const shaftOnly = defaultShaftSamples(stemLen, stemR, stemCurve);
 
   // 3. Iterative collision solver
-  const iters = count === 1 ? 6 : 42;
+  const iters = count === 1 ? 6 : 56;
   for (let iter = 0; iter < iters; iter++) {
-    // (a) Separate overlapping flower heads
+    // (a) Separate overlapping flower heads (enforce <= 5-10% radial overlap)
     for (let i = 0; i < count; i++) {
       for (let j = i + 1; j < count; j++) {
-        const ti = buildStemMatrix(poses[i], vaseH, stemLen, flowerR);
-        const tj = buildStemMatrix(poses[j], vaseH, stemLen, flowerR);
+        const ri = slotRadii[i];
+        const rj = slotRadii[j];
+        const hi = slotHeights[i];
+        const hj = slotHeights[j];
+        const reqHorizDist = (ri + rj) * overlapFactor;
+        const reqVertDist = (hi + hj) * vertFactor;
 
-        const ciX = ti.baseX + (stemLen + flowerH * 0.42) * ti.sinT * ti.cosA;
-        const ciY = ti.baseY + (stemLen + flowerH * 0.42) * ti.sinT * ti.sinA;
-        const ciZ = ti.baseZ + (stemLen + flowerH * 0.42) * ti.cosT;
+        const ti = buildStemMatrix(poses[i], vaseH, stemLen, ri);
+        const tj = buildStemMatrix(poses[j], vaseH, stemLen, rj);
 
-        const cjX = tj.baseX + (stemLen + flowerH * 0.42) * tj.sinT * tj.cosA;
-        const cjY = tj.baseY + (stemLen + flowerH * 0.42) * tj.sinT * tj.sinA;
-        const cjZ = tj.baseZ + (stemLen + flowerH * 0.42) * tj.cosT;
+        const ciX = ti.baseX + (stemLen + hi * 0.42) * ti.sinT * ti.cosA;
+        const ciY = ti.baseY + (stemLen + hi * 0.42) * ti.sinT * ti.sinA;
+        const ciZ = ti.baseZ + (stemLen + hi * 0.42) * ti.cosT;
+
+        const cjX = tj.baseX + (stemLen + hj * 0.42) * tj.sinT * tj.cosA;
+        const cjY = tj.baseY + (stemLen + hj * 0.42) * tj.sinT * tj.sinA;
+        const cjZ = tj.baseZ + (stemLen + hj * 0.42) * tj.cosT;
 
         const horizDist = Math.hypot(cjX - ciX, cjY - ciY);
         const vertDist = Math.abs(cjZ - ciZ);
 
-        if (horizDist < minFlowerHorizDist && vertDist < minFlowerVertDist) {
+        if (horizDist < reqHorizDist && vertDist < reqVertDist) {
+          const deficitRatio = clamp((reqHorizDist - horizDist) / Math.max(1, reqHorizDist), 0.05, 1);
+          const tiltStep = 0.018 + 0.024 * deficitRatio;
           if (!(hasCenter && i === 0)) {
-            poses[i].tiltRad = Math.min(maxTiltRad, poses[i].tiltRad + 0.014);
-            poses[i].neckOffsetR = Math.min(maxNeckR, poses[i].neckOffsetR + 0.3);
+            poses[i].tiltRad = Math.min(hardMaxTiltRad, poses[i].tiltRad + tiltStep);
+            poses[i].neckOffsetR = Math.min(maxNeckR, poses[i].neckOffsetR + 0.45);
           }
-          poses[j].tiltRad = Math.min(maxTiltRad, poses[j].tiltRad + 0.016);
-          poses[j].neckOffsetR = Math.min(maxNeckR, poses[j].neckOffsetR + 0.35);
+          poses[j].tiltRad = Math.min(hardMaxTiltRad, poses[j].tiltRad + tiltStep * 1.1);
+          poses[j].neckOffsetR = Math.min(maxNeckR, poses[j].neckOffsetR + 0.5);
+
+          // Push azimuths slightly apart if both are outer stems
+          if (!(hasCenter && i === 0)) {
+            let dAz = poses[j].az - poses[i].az;
+            while (dAz > Math.PI) dAz -= Math.PI * 2;
+            while (dAz < -Math.PI) dAz += Math.PI * 2;
+            const pushSign = dAz >= 0 ? 1 : -1;
+            poses[i].az -= pushSign * 0.02 * deficitRatio;
+            poses[j].az += pushSign * 0.02 * deficitRatio;
+          }
 
           if (hasCenter && i === 0) {
-            poses[i].extraZ += 1.8;
+            poses[i].extraZ += 2.2;
           } else if (cjZ >= ciZ) {
-            poses[j].extraZ += 1.4;
+            poses[j].extraZ += 1.8;
           } else {
-            poses[i].extraZ += 1.4;
+            poses[i].extraZ += 1.8;
           }
         }
       }
@@ -401,7 +432,9 @@ export function analyzeAndComputeBouquetPlacements(
         flowerCenters[j].y - flowerCenters[i].y
       );
       const vDist = Math.abs(flowerCenters[j].z - flowerCenters[i].z);
-      if (hDist < flowerR * 1.65 && vDist < flowerH * 0.8) {
+      const maxOverlapAllowedDist = (slotRadii[i] + slotRadii[j]) * 0.90;
+      const maxOverlapVertDist = (slotHeights[i] + slotHeights[j]) * 0.42;
+      if (hDist < maxOverlapAllowedDist && vDist < maxOverlapVertDist) {
         hasFlowerClip = true;
       }
     }

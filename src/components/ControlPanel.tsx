@@ -19,7 +19,6 @@ import {
   CenterStyle,
   FlowerParams,
   FlowerPreset,
-  MeshResolution,
   NozzleDiameter,
 } from '../types/flower';
 import { FILAMENT_SWATCHES, FLOWER_PRESETS } from '../presets/flowerPresets';
@@ -54,12 +53,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     allPresets.find((p) => p.id === activePresetId)?.name ?? 'Custom';
 
   const nozzles: NozzleDiameter[] = [0.2, 0.4, 0.6, 0.8];
-  const resolutions: { value: MeshResolution; label: string }[] = [
-    { value: 'draft', label: 'Draft' },
-    { value: 'standard', label: 'Standard' },
-    { value: 'high', label: 'High' },
-    { value: 'ultra_high', label: 'Ultra High' },
-  ];
   const arrangements: { value: ArrangementMode; label: string }[] = [
     { value: 'golden_angle', label: 'Golden 137.5°' },
     { value: 'fibonacci_spiral', label: 'Fib. Spiral' },
@@ -269,28 +262,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             hint="45° bottom bevel prevents first-layer flare on the build plate."
             onChange={(v) => onChange('elephantsFootChamfer', v)}
           />
-
-          <div className="param-row">
-            <div className="param-header">
-              <span className="param-label">
-                Mesh Resolution
-                <InfoTooltip text="Controls how smooth the 3D model is. Higher resolution makes rounder curves and takes slightly longer to generate." />
-              </span>
-              <span className="param-value">{params.resolution}</span>
-            </div>
-            <div className="segmented-group">
-              {resolutions.map((r) => (
-                <button
-                  key={r.value}
-                  type="button"
-                  className={`seg-btn ${params.resolution === r.value ? 'active' : ''}`}
-                  onClick={() => onChange('resolution', r.value)}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
-          </div>
         </Section>
 
         {/* 2. Layers & Phyllotaxis */}

@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronRight,
   Download,
   Flower2,
   Sprout,
@@ -21,10 +23,12 @@ import {
 } from '../types/studio';
 import { FlowerPreset } from '../types/flower';
 import { FILAMENT_SWATCHES, FLOWER_PRESETS } from '../presets/flowerPresets';
+import { BOUQUET_PRESETS } from '../presets/bouquetPresets';
 import { InfoTooltip, Section, SliderRow } from './FormControls';
 
 interface BouquetControlPanelProps {
   bouquet: BouquetParams;
+  activeBouquetPresetId: string | null;
   bouquetViewMode: BouquetViewMode;
   exportMode: CombinedExportMode;
   bedSizeMm: PrinterBedSizeMm;
@@ -36,6 +40,7 @@ interface BouquetControlPanelProps {
   spiralVaseMode: boolean;
   warnings: string[];
   onChangeBouquet: <K extends keyof BouquetParams>(key: K, value: BouquetParams[K]) => void;
+  onSelectBouquetPreset: (presetId: string) => void;
   onChangeBouquetViewMode: (mode: BouquetViewMode) => void;
   onChangeExportMode: (mode: CombinedExportMode) => void;
   onChangeBedSize: (size: PrinterBedSizeMm) => void;
@@ -47,6 +52,7 @@ interface BouquetControlPanelProps {
 
 export const BouquetControlPanel: React.FC<BouquetControlPanelProps> = ({
   bouquet,
+  activeBouquetPresetId,
   bouquetViewMode,
   exportMode,
   bedSizeMm,
@@ -58,6 +64,7 @@ export const BouquetControlPanel: React.FC<BouquetControlPanelProps> = ({
   spiralVaseMode,
   warnings,
   onChangeBouquet,
+  onSelectBouquetPreset,
   onChangeBouquetViewMode,
   onChangeExportMode,
   onChangeBedSize,
@@ -66,6 +73,7 @@ export const BouquetControlPanel: React.FC<BouquetControlPanelProps> = ({
   onExportCombined,
   onExport3MF,
 }) => {
+  const [presetsOpen, setPresetsOpen] = useState(true);
   const bedSizes: { size: PrinterBedSizeMm; label: string }[] = [
     { size: 180, label: '180mm' },
     { size: 220, label: '220mm' },
@@ -79,10 +87,41 @@ export const BouquetControlPanel: React.FC<BouquetControlPanelProps> = ({
   return (
     <aside className="control-panel">
       <div className="presets-block">
-        <div className="presets-header">
-          <Layers size={13} />
-          <span>Bouquet &amp; Print Plate</span>
-        </div>
+        <button
+          type="button"
+          className="presets-header-btn"
+          onClick={() => setPresetsOpen(!presetsOpen)}
+          aria-expanded={presetsOpen}
+        >
+          <div className="section-toggle-left">
+            {presetsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            <Sparkles size={13} />
+            <span>Premade Bouquets</span>
+          </div>
+          <span className="section-badge">
+            {BOUQUET_PRESETS.find((p) => p.id === activeBouquetPresetId)?.name ?? 'Custom'}
+          </span>
+        </button>
+        {presetsOpen && (
+          <div className="presets-grid" style={{ marginBottom: 10 }}>
+            {BOUQUET_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className={`preset-chip ${activeBouquetPresetId === preset.id ? 'active' : ''}`}
+                onClick={() => onSelectBouquetPreset(preset.id)}
+                title={preset.tagline}
+              >
+                <span
+                  className="preset-dot"
+                  style={{ backgroundColor: preset.accentColor }}
+                />
+                <span>{preset.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="param-row" style={{ marginBottom: 0 }}>
           <div className="param-header">
             <span className="param-label">

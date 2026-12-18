@@ -146,13 +146,22 @@ export function buildPlateWithMarkings(
   }
 }
 
+export interface ObjectDimensionBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
 /**
- * Builds a vertical height ruler next to the object showing 10mm ticks and current top height.
+ * Builds a vertical height ruler next to the object showing 10mm ticks and current top height,
+ * plus current Width (X) and Length (Z) dimension guides on the build plate when bounds are provided.
  */
 export function buildHeightRuler(
   group: THREE.Group,
   objectHeightMm: number,
-  offsetX: number
+  offsetX: number,
+  bounds?: ObjectDimensionBounds
 ) {
   disposeGroupResources(group);
 
@@ -193,8 +202,65 @@ export function buildHeightRuler(
   group.add(
     new THREE.LineSegments(topGeo, new THREE.LineBasicMaterial({ color: '#e3a84f' }))
   );
-  const topLbl = makeLabelSprite(`${Math.round(safeObjH)} mm`, '#f3c478', 'rgba(227, 168, 79, 0.18)');
-  topLbl.scale.set(26, 7.6, 1);
-  topLbl.position.set(offsetX - 19, safeObjH, 0);
+  const topLbl = makeLabelSprite(`H: ${Math.round(safeObjH)} mm`, '#f3c478', 'rgba(227, 168, 79, 0.18)');
+  topLbl.scale.set(28, 7.6, 1);
+  topLbl.position.set(offsetX - 20, safeObjH, 0);
   group.add(topLbl);
+
+  if (bounds) {
+    const widthMm = Math.max(1, bounds.maxX - bounds.minX);
+    const lengthMm = Math.max(1, bounds.maxZ - bounds.minZ);
+    const midX = (bounds.minX + bounds.maxX) * 0.5;
+    const midZ = (bounds.minZ + bounds.maxZ) * 0.5;
+
+    // Width (X) dimension bar along front of object
+    const wZ = bounds.maxZ + 8;
+    const wPts = [
+      new THREE.Vector3(bounds.minX, 0.3, wZ),
+      new THREE.Vector3(bounds.maxX, 0.3, wZ),
+      new THREE.Vector3(bounds.minX, 0.3, bounds.maxZ + 2),
+      new THREE.Vector3(bounds.minX, 0.3, wZ + 3),
+      new THREE.Vector3(bounds.maxX, 0.3, bounds.maxZ + 2),
+      new THREE.Vector3(bounds.maxX, 0.3, wZ + 3),
+    ];
+    group.add(
+      new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(wPts),
+        new THREE.LineBasicMaterial({ color: '#d97b66' })
+      )
+    );
+    const wLbl = makeLabelSprite(
+      `W: ${Math.round(widthMm)} mm`,
+      '#fca5a5',
+      'rgba(217, 123, 102, 0.2)'
+    );
+    wLbl.scale.set(28, 7.6, 1);
+    wLbl.position.set(midX, 2.2, wZ + 8);
+    group.add(wLbl);
+
+    // Length (Z) dimension bar along right side of object
+    const lX = bounds.maxX + 8;
+    const lPts = [
+      new THREE.Vector3(lX, 0.3, bounds.minZ),
+      new THREE.Vector3(lX, 0.3, bounds.maxZ),
+      new THREE.Vector3(bounds.maxX + 2, 0.3, bounds.minZ),
+      new THREE.Vector3(lX + 3, 0.3, bounds.minZ),
+      new THREE.Vector3(bounds.maxX + 2, 0.3, bounds.maxZ),
+      new THREE.Vector3(lX + 3, 0.3, bounds.maxZ),
+    ];
+    group.add(
+      new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(lPts),
+        new THREE.LineBasicMaterial({ color: '#7fa18b' })
+      )
+    );
+    const lLbl = makeLabelSprite(
+      `L: ${Math.round(lengthMm)} mm`,
+      '#86efac',
+      'rgba(127, 161, 139, 0.2)'
+    );
+    lLbl.scale.set(28, 7.6, 1);
+    lLbl.position.set(lX + 14, 2.2, midZ);
+    group.add(lLbl);
+  }
 }

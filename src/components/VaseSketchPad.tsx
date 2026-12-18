@@ -1,22 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, X } from 'lucide-react';
+import { Maximize2, RotateCcw, Undo2, Check, X } from 'lucide-react';
 
 interface VaseSketchPadProps {
   samples: number[];
   onChange: (samples: number[]) => void;
 }
 
+type SketchMode = 'freehand' | 'curves';
+
 const BIN_COUNT = 64;
+const HANDLE_COUNT = 12;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
 /**
- * Converts a freehand closed pointer stroke into 64 normalized radial multipliers around 0..2pi.
+ * Converts a closed pointer stroke or polygon into 64 normalized radial multipliers around 0..2pi.
  */
 function strokeToRadialSamples(points: [number, number][]): number[] {
-  if (points.length < 4) return Array(BIN_COUNT).fill(1);
+  if (points.length < 3) return Array(BIN_COUNT).fill(1);
 
   let cx = 0;
   let cy = 0;
@@ -109,16 +112,43 @@ function makePresetShape(kind: 'circle' | 'star' | 'scallop' | 'rounded_sq'): nu
   return out;
 }
 
-interface SketchCanvasProps {
-  size: number;
-  samples: number[];
-  onChange: (samples: number[]) => void;
+/**
+ * Pulls a smooth cosine curve around a target bin index so dragging a handle deforms neighboring bins organically.
+ */
+function deformCurveAtBin(
+  baseSamples: number[],
+  targetBin: number,
+  newMultiplier: number
+): number[] {
+  const n = baseSamples.length;
+  const influenceRadius = Math.max(4, Math.round(n / HANDLE_COUNT) * 1.35);
+  const currentAtTarget = baseSamples[targetBin] ?? 1;
+  const delta = clamp(newMultiplier, 0.48, 1.55) - currentAtTarget;
+
+  return baseSamples.map((val, idx) => {
+    let dist = Math.abs(idx - targetBin);
+    if (dist > n / 2) dist = n - dist;
+    if (dist >= influenceRadius) return val;
+    const weight = 0.5 * (1 + Math.cos((dist / influenceRadius) * Math.PI));
+    return Number(clamp(val + delta * weight, 0.48, 1.55).toFixed(3));
+  });
 }
 
-const SketchCanvas: React.FC<SketchCanvasProps> = ({ size, samples, onChange }) => {
+interface SketchCanvasProps {
+  size: number;
+  mode: SketchMode;
+  samples: number[];
+  onCommit: (nextSamples: number[], pushHistory?: boolean) => void;
+}
+
+const SketchCanvas: React.FC<SketchCanvasProps> = ({ size, mode, samples, onCommit }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [drawing, setDrawing] = useState(false);
   const [rawStroke, setRawStroke] = useState<[number, number][]>([]);
+  const [pendingPoints, setPendingPoints] = useState<[number, number][]>([]);
+  const [dragHandleIdx, setDragHandleIdx] = useState<number | null>(null);
+  const dragStartSamplesRef = useRef<number[] | null>(null);
+  const pointerDownPtRef = useRef<[number, number] | null>(null);
 
   const center = size / 2;
   const refR = size * 0.29;
@@ -135,11 +165,25 @@ const SketchCanvas: React.FC<SketchCanvasProps> = ({ size, samples, onChange }) 
   }, [activeSamples, center, refR]);
 
   const rawPath = useMemo(() => {
-    if (rawStroke.length < 2) return '';
-    return rawStroke
-      .map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`)
-      .join(' ');
-  }, [rawStroke]);
+    const pts = pendingPoints.length > 0 ? pendingPoints : rawStroke;
+    if (pts.length < 2) return '';
+    return pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  }, [rawStroke, pendingPoints]);
+
+  const handles = useMemo(() => {
+    if (mode !== 'curves') return [];
+    return Array.from({ length: HANDLE_COUNT }, (_, hIdx) => {
+      const bin = Math.round((hIdx / HANDLE_COUNT) * activeSamples.length) % activeSamples.length;
+      const phi = (bin / activeSamples.length) * Math.PI * 2;
+      const r = clamp(activeSamples[bin], 0.48, 1.55) * refR;
+      return {
+        hIdx,
+        bin,
+        x: center + r * Math.cos(phi),
+        y: center + r * Math.sin(phi),
+      };
+    });
+  }, [mode, activeSamples, center, refR]);
 
   const getLocalPt = (e: React.PointerEvent<SVGSVGElement>): [number, number] => {
     const rect = svgRef.current!.getBoundingClientRect();
@@ -149,16 +193,63 @@ const SketchCanvas: React.FC<SketchCanvasProps> = ({ size, samples, onChange }) 
     ];
   };
 
+  const finalizePendingPoints = (pts: [number, number][]) => {
+    if (pts.length >= 3) {
+      onCommit(strokeToRadialSamples(pts), true);
+    }
+    setPendingPoints([]);
+    setRawStroke([]);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
     const pt = getLocalPt(e);
+    if (mode === 'curves') {
+      // Find nearest control handle within hit radius
+      let bestIdx = -1;
+      let bestDist = 18;
+      for (const h of handles) {
+        const d = Math.hypot(pt[0] - h.x, pt[1] - h.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = h.hIdx;
+        }
+      }
+      if (bestIdx >= 0) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragStartSamplesRef.current = [...activeSamples];
+        setDragHandleIdx(bestIdx);
+      }
+      return;
+    }
+
+    // Freehand / click-to-place mode
+    if (pendingPoints.length >= 3) {
+      const [sx, sy] = pendingPoints[0];
+      if (Math.hypot(pt[0] - sx, pt[1] - sy) <= 12) {
+        finalizePendingPoints(pendingPoints);
+        return;
+      }
+    }
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointerDownPtRef.current = pt;
     setDrawing(true);
     setRawStroke([pt]);
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!drawing) return;
     const pt = getLocalPt(e);
+    if (mode === 'curves' && dragHandleIdx !== null && dragStartSamplesRef.current) {
+      const h = handles[dragHandleIdx];
+      if (!h) return;
+      const dist = Math.hypot(pt[0] - center, pt[1] - center);
+      const mult = clamp(dist / refR, 0.48, 1.55);
+      const updated = deformCurveAtBin(dragStartSamplesRef.current, h.bin, mult);
+      onCommit(updated, false);
+      return;
+    }
+
+    if (!drawing) return;
     setRawStroke((prev) => {
       const last = prev[prev.length - 1];
       if (last && Math.hypot(pt[0] - last[0], pt[1] - last[1]) < 3) return prev;
@@ -166,38 +257,105 @@ const SketchCanvas: React.FC<SketchCanvasProps> = ({ size, samples, onChange }) 
     });
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (mode === 'curves') {
+      if (dragHandleIdx !== null && dragStartSamplesRef.current) {
+        onCommit(activeSamples, true);
+      }
+      setDragHandleIdx(null);
+      dragStartSamplesRef.current = null;
+      return;
+    }
+
     if (!drawing) return;
     setDrawing(false);
-    if (rawStroke.length >= 6) {
-      onChange(strokeToRadialSamples(rawStroke));
+    const downPt = pointerDownPtRef.current;
+    const upPt = getLocalPt(e);
+    const movedDist = downPt ? Math.hypot(upPt[0] - downPt[0], upPt[1] - downPt[1]) : 0;
+
+    if (rawStroke.length >= 6 && movedDist >= 10) {
+      // Continuous freehand drag stroke -> finalize immediately
+      onCommit(strokeToRadialSamples(rawStroke), true);
+      setPendingPoints([]);
+    } else if (downPt) {
+      // Short click -> add point to click-to-finalize polygon
+      setPendingPoints((prev) => [...prev, downPt]);
     }
     setRawStroke([]);
+    pointerDownPtRef.current = null;
   };
 
   return (
-    <svg
-      ref={svgRef}
-      width={size}
-      height={size}
-      viewBox={`0 0 ${size} ${size}`}
-      className="sketch-pad-svg"
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-    >
-      <line x1={center} y1={8} x2={center} y2={size - 8} className="sketch-axis" />
-      <line x1={8} y1={center} x2={size - 8} y2={center} className="sketch-axis" />
-      <circle cx={center} cy={center} r={refR} className="sketch-ref-circle" />
-      <polygon points={polygonPoints} className="sketch-shape-fill" />
-      {rawPath && <path d={rawPath} className="sketch-live-stroke" />}
-    </svg>
+    <div className="sketch-canvas-wrap">
+      <svg
+        ref={svgRef}
+        width={size}
+        height={size}
+        viewBox={`0 0 ${size} ${size}`}
+        className="sketch-pad-svg"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+      >
+        <line x1={center} y1={8} x2={center} y2={size - 8} className="sketch-axis" />
+        <line x1={8} y1={center} x2={size - 8} y2={center} className="sketch-axis" />
+        <circle cx={center} cy={center} r={refR} className="sketch-ref-circle" />
+        <polygon points={polygonPoints} className="sketch-shape-fill" />
+        {rawPath && <path d={rawPath} className="sketch-live-stroke" />}
+        {pendingPoints.map(([px, py], i) => (
+          <circle
+            key={i}
+            cx={px}
+            cy={py}
+            r={i === 0 ? 5.5 : 3.5}
+            fill={i === 0 ? '#6fc98b' : '#f3c478'}
+            stroke="#0f1216"
+            strokeWidth={1.5}
+          />
+        ))}
+        {handles.map((h) => (
+          <circle
+            key={h.hIdx}
+            cx={h.x}
+            cy={h.y}
+            r={dragHandleIdx === h.hIdx ? 6.5 : 4.8}
+            className={`sketch-curve-handle ${dragHandleIdx === h.hIdx ? 'active' : ''}`}
+          />
+        ))}
+      </svg>
+
+      {mode === 'freehand' && pendingPoints.length > 0 && (
+        <div className="sketch-finalize-bar">
+          <span className="sketch-pts-count">{pendingPoints.length} pts</span>
+          <button
+            type="button"
+            className="btn-primary sketch-finalize-btn"
+            disabled={pendingPoints.length < 3}
+            onClick={() => finalizePendingPoints(pendingPoints)}
+            title="Close loop and apply drawn shape"
+          >
+            <Check size={12} />
+            <span>Finalize Shape</span>
+          </button>
+          <button
+            type="button"
+            className="btn-secondary sketch-finalize-btn"
+            onClick={() => setPendingPoints([])}
+            title="Discard pending points"
+          >
+            Clear
+          </button>
+        </div>
+      )}
+    </div>
   );
 };
 
 export const VaseSketchPad: React.FC<VaseSketchPadProps> = ({ samples, onChange }) => {
   const [expanded, setExpanded] = useState(false);
+  const [mode, setMode] = useState<SketchMode>('freehand');
+  const [history, setHistory] = useState<number[][]>([]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -208,21 +366,93 @@ export const VaseSketchPad: React.FC<VaseSketchPadProps> = ({ samples, onChange 
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [expanded]);
 
+  const activeSamples = samples.length >= 3 ? samples : Array(BIN_COUNT).fill(1);
+
+  const commitSamples = (next: number[], pushHistory = true) => {
+    if (pushHistory) {
+      setHistory((prev) => [...prev.slice(-14), activeSamples]);
+    }
+    onChange(next);
+  };
+
+  const handleUndo = () => {
+    if (history.length === 0) return;
+    const prev = history[history.length - 1];
+    setHistory((h) => h.slice(0, -1));
+    onChange(prev);
+  };
+
+  const handleReset = () => {
+    commitSamples(makePresetShape('circle'), true);
+  };
+
+  const modeAndActionsBar = (
+    <div className="sketch-mode-bar">
+      <div className="segmented-group" style={{ flex: 1 }}>
+        <button
+          type="button"
+          className={`seg-btn ${mode === 'freehand' ? 'active' : ''}`}
+          onClick={() => setMode('freehand')}
+          title="Drag to draw freehand, or click points and press Finalize"
+        >
+          Freehand / Click
+        </button>
+        <button
+          type="button"
+          className={`seg-btn ${mode === 'curves' ? 'active' : ''}`}
+          onClick={() => setMode('curves')}
+          title="Drag 12 smooth control handles around the cross-section"
+        >
+          Drag Curves
+        </button>
+      </div>
+      <button
+        type="button"
+        className="btn-secondary sketch-icon-btn"
+        onClick={handleUndo}
+        disabled={history.length === 0}
+        title="Undo last sketch change"
+      >
+        <Undo2 size={12} />
+      </button>
+      <button
+        type="button"
+        className="btn-secondary sketch-icon-btn"
+        onClick={handleReset}
+        title="Reset cross-section to circle"
+      >
+        <RotateCcw size={12} />
+      </button>
+    </div>
+  );
+
   const quickButtons = (
     <div className="sketch-quick-row">
-      <button type="button" className="seg-btn" onClick={() => onChange(makePresetShape('circle'))}>
+      <button
+        type="button"
+        className="seg-btn"
+        onClick={() => commitSamples(makePresetShape('circle'), true)}
+      >
         Circle
       </button>
-      <button type="button" className="seg-btn" onClick={() => onChange(makePresetShape('star'))}>
+      <button
+        type="button"
+        className="seg-btn"
+        onClick={() => commitSamples(makePresetShape('star'), true)}
+      >
         Star
       </button>
-      <button type="button" className="seg-btn" onClick={() => onChange(makePresetShape('scallop'))}>
+      <button
+        type="button"
+        className="seg-btn"
+        onClick={() => commitSamples(makePresetShape('scallop'), true)}
+      >
         Scallop
       </button>
       <button
         type="button"
         className="seg-btn"
-        onClick={() => onChange(makePresetShape('rounded_sq'))}
+        onClick={() => commitSamples(makePresetShape('rounded_sq'), true)}
       >
         Square
       </button>
@@ -245,11 +475,14 @@ export const VaseSketchPad: React.FC<VaseSketchPadProps> = ({ samples, onChange 
           </button>
         </div>
 
-        <SketchCanvas size={188} samples={samples} onChange={onChange} />
+        {modeAndActionsBar}
+        <SketchCanvas size={188} mode={mode} samples={samples} onCommit={commitSamples} />
         {quickButtons}
 
         <div className="param-hint">
-          Draw a closed loop around the center (or pick a starter) to extrude your vase.
+          {mode === 'freehand'
+            ? 'Drag a closed loop, or click points and click Finalize (or the green start dot).'
+            : 'Drag any of the 12 curve handles to sculpt the vase cross-section smoothly.'}
         </div>
       </div>
 
@@ -275,10 +508,13 @@ export const VaseSketchPad: React.FC<VaseSketchPadProps> = ({ samples, onChange 
                 <span>Done</span>
               </button>
             </div>
-            <SketchCanvas size={420} samples={samples} onChange={onChange} />
+            {modeAndActionsBar}
+            <SketchCanvas size={420} mode={mode} samples={samples} onCommit={commitSamples} />
             {quickButtons}
             <div className="param-hint">
-              Draw any closed shape around the center. Changes update the 3D vase live.
+              {mode === 'freehand'
+                ? 'Drag a loop or click points then click Finalize Shape. Changes update the 3D vase live.'
+                : 'Drag any curve handle to smoothly sculpt the vase wall.'}
             </div>
           </div>
         </div>

@@ -147,14 +147,58 @@ body,
 
 /* Left Control Panel */
 .control-panel {
-  width: 340px;
-  min-width: 310px;
+  width: var(--panel-width, 380px);
+  min-width: 280px;
+  max-width: 580px;
   background: var(--bg-panel);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   height: 100%;
   flex-shrink: 0;
+}
+
+.panel-resizer {
+  width: 6px;
+  margin-left: -3px;
+  margin-right: -3px;
+  height: 100%;
+  cursor: col-resize;
+  position: relative;
+  z-index: 20;
+  flex-shrink: 0;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.panel-resizer::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 36px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.panel-resizer:hover,
+.workspace.is-resizing .panel-resizer {
+  background: rgba(227, 168, 79, 0.25);
+}
+
+.panel-resizer:hover::after,
+.workspace.is-resizing .panel-resizer::after {
+  opacity: 1;
+  background: #e3a84f;
+}
+
+.workspace.is-resizing {
+  user-select: none;
+  cursor: col-resize;
 }
 
 .presets-block {
@@ -190,7 +234,26 @@ body,
   margin-top: 9px;
   max-height: 220px;
   overflow-y: auto;
-  padding-right: 2px;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: #e3a84f transparent;
+}
+
+.presets-grid::-webkit-scrollbar {
+  width: 5px;
+}
+
+.presets-grid::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.presets-grid::-webkit-scrollbar-thumb {
+  background: rgba(227, 168, 79, 0.78);
+  border-radius: 999px;
+}
+
+.presets-grid::-webkit-scrollbar-thumb:hover {
+  background: #e3a84f;
 }
 
 .preset-chip {
@@ -1179,34 +1242,27 @@ body,
 }
 
 .info-tip-bubble {
-  position: absolute;
-  left: -8px;
-  top: calc(100% + 6px);
-  width: 220px;
+  position: fixed;
+  width: 240px;
+  max-width: calc(100vw - 24px);
   padding: 8px 10px;
   border-radius: 7px;
-  background: rgba(15, 18, 24, 0.97);
+  background: rgba(15, 18, 24, 0.98);
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: var(--text-primary);
   font-size: 11.5px;
   font-weight: 400;
-  line-height: 1.4;
+  line-height: 1.45;
   text-transform: none;
   letter-spacing: normal;
+  white-space: normal;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
-  z-index: 60;
+  z-index: 200;
   pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(-2px);
-  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s ease;
 }
 
-.info-tip-wrap:hover .info-tip-bubble,
-.info-tip-wrap:focus-visible .info-tip-bubble {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0);
+.info-tip-bubble.above {
+  transform: translateY(-100%);
 }
 
 /* Mix & Match Bouquet Slot Overrides */
@@ -1431,4 +1487,228 @@ body,
   color: #bae6fd;
   font-size: 11.5px;
   line-height: 1.4;
+}
+
+
+/* Slider Stepper Mini-Click Buttons */
+.slider-stepper-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.slider-stepper-row .param-slider {
+  flex: 1;
+}
+
+.slider-step-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.slider-step-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.slider-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Individual Leaf Editor */
+.individual-leaf-box {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.leaf-selector-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.leaf-pill {
+  flex: 0 0 auto;
+  min-width: 34px;
+  padding: 5px 8px;
+}
+
+.leaf-pill.customized {
+  border-color: rgba(227, 168, 79, 0.55);
+}
+
+.leaf-pill.disabled-leaf {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.leaf-override-panel {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.leaf-override-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.leaf-override-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.leaf-enable-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.text-action-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #f3c478;
+  cursor: pointer;
+}
+
+.text-action-btn:hover {
+  text-decoration: underline;
+}
+
+/* Enhanced Sketch Pad (Modes, Undo/Reset, Drag Curves, Finalize) */
+.sketch-mode-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.sketch-icon-btn {
+  padding: 6px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sketch-canvas-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.sketch-curve-handle {
+  fill: #f3c478;
+  stroke: #0f1216;
+  stroke-width: 1.5;
+  cursor: grab;
+}
+
+.sketch-curve-handle.active {
+  fill: #6fc98b;
+  cursor: grabbing;
+}
+
+.sketch-finalize-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.sketch-pts-count {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.sketch-finalize-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+/* Floating Mesh Resolution & Smooth Remesh Card (off to the side) */
+.mesh-quality-hud {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  width: 262px;
+  background: rgba(21, 25, 32, 0.86);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
+  z-index: 4;
+}
+
+.mesh-quality-header {
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mesh-quality-body {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mesh-quality-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.mesh-remesh-high-btn {
+  width: 100%;
+  justify-content: center;
+  padding: 6px 10px;
+  font-size: 11.5px;
+}
+
+.mesh-smooth-block {
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }

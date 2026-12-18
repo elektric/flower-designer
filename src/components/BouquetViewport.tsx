@@ -262,7 +262,12 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
     if (rulerRef.current) {
       const box = new THREE.Box3().setFromObject(group);
       if (!box.isEmpty()) {
-        buildHeightRuler(rulerRef.current, box.max.y, box.min.x - 16);
+        buildHeightRuler(rulerRef.current, box.max.y, box.min.x - 16, {
+          minX: box.min.x,
+          maxX: box.max.x,
+          minZ: box.min.z,
+          maxZ: box.max.z,
+        });
       }
     }
 
